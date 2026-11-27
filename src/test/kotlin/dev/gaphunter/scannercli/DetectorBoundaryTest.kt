@@ -278,13 +278,13 @@ class DetectorBoundaryTest {
     @Test
     fun crlfAndLfGiveTheSameLinesAndColumns() {
         val body = listOf("// one", "val gh = \"${Fake.GITHUB}\"", "x = 1", "db.password=${Fake.GENERIC}")
-        File(root, "lf.kt").writeText(body.joinToString("\n") + "\n")
-        File(root, "crlf.kt").writeText(body.joinToString("\r\n") + "\r\n")
-        File(root, "cr.kt").writeText(body.joinToString("\r") + "\r")
+        File(root, "lf.properties").writeText(body.joinToString("\n") + "\n")
+        File(root, "crlf.properties").writeText(body.joinToString("\r\n") + "\r\n")
+        File(root, "cr.properties").writeText(body.joinToString("\r") + "\r")
         val byFile = Scanner.scan(root).groupBy({ it.file }, { Triple(it.line, it.column, it.kind) })
-        assertEquals(byFile["lf.kt"], byFile["crlf.kt"])
-        assertEquals(byFile["lf.kt"], byFile["cr.kt"])
-        assertEquals(listOf(Triple(2, 11, "GITHUB_TOKEN"), Triple(4, 13, "GENERIC_HIGH_ENTROPY")), byFile["lf.kt"])
+        assertEquals(byFile["lf.properties"], byFile["crlf.properties"])
+        assertEquals(byFile["lf.properties"], byFile["cr.properties"])
+        assertEquals(listOf(Triple(2, 11, "GITHUB_TOKEN"), Triple(4, 13, "GENERIC_HIGH_ENTROPY")), byFile["lf.properties"])
     }
 
     @Test

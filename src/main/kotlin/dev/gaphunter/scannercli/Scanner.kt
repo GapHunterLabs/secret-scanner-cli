@@ -112,14 +112,30 @@ object Scanner {
     /** One assignment on a line: the key, the value and the value's offset in the line. */
     private data class Assignment(val key: String, val value: String, val at: Int)
 
-    private fun extractAssignments(line: String): List<Assignment> {
+    /**
+     * Files where an unquoted `KEY=value` is how a value is written (`.env`, `.properties`, shell exports...). In
+     * source code the same shape is an expression (`privateKey = environment("KEY")`, `password = os.getenv(...)`),
+     * which the unquoted rule took for a value: on 184 real repositories it made almost every false positive.
+     * A secret hardcoded in source code is quoted, and the quoted rule still reads it there.
+     */
+    private val UNQUOTED_VALUE_FILES = setOf("env", "properties", "ini", "cfg", "conf", "toml", "yml", "yaml", "sh", "bash")
+
+    internal fun allowsUnquotedValues(fileName: String): Boolean = fileName.substringAfterLast('.', "").lowercase() in UNQUOTED_VALUE_FILES
+
+    /**
+     * Lines longer than this are minified code (bundles, generated assets): the name + entropy heuristic reads
+     * fragments of expressions there, so it is skipped on them. Exact formats are still searched on every line.
+     */
+    internal const val MAX_HEURISTIC_LINE = 2000
+
+    private fun extractAssignments(line: String, allowUnquoted: Boolean): List<Assignment> {
         // Both patterns need a `=` or a `:`; the quoted one also needs a quote.
         if (line.indexOf('=') < 0 && line.indexOf(':') < 0) return emptyList()
         val hasQuote = line.indexOf('"') >= 0 || line.indexOf('\'') >= 0
         val quoted = if (!hasQuote) emptyList() else ASSIGNMENT_LINE.findAll(line).map {
             Assignment(it.groupValues[1], it.groupValues[3], it.groups[3]!!.range.first)
         }.toList()
-        if (quoted.isNotEmpty()) return quoted
+        if (quoted.isNotEmpty() || !allowUnquoted) return quoted
         val unquoted = UNQUOTED_ASSIGNMENT_LINE.find(line) ?: return emptyList()
         val (value, offset) = CredentialHeuristic.unquote(unquoted.groupValues[2])
         if (value.length < MIN_VALUE_LENGTH) return emptyList()
@@ -266,6 +282,7 @@ object Scanner {
         val hits = mutableListOf<ScanHit>()
         val heuristic = !CredentialHeuristic.isTemplateOrGeneratedFile(file.name)
         val testPath = isTestPath(display)
+        val allowUnquoted = allowsUnquotedValues(file.name)
         try {
             BufferedInputStream(file.inputStream(), 64 * 1024).use { input ->
                 input.mark(SNIFF_BYTES)
@@ -286,7 +303,7 @@ object Scanner {
                 input.skip(decoding.skip.toLong())
                 // Streamed line by line: a large file never sits in memory as one list of strings.
                 BufferedReader(InputStreamReader(input, decoding.charset!!)).useLines { lines ->
-                    lines.forEachIndexed { index, line -> scanLine(line, index + 1, display, heuristic, testPath, options, hits) }
+                    lines.forEachIndexed { index, line -> scanLine(line, index + 1, display, heuristic, testPath, allowUnquoted, options, hits) }
                 }
             }
             stats.filesScanned++
@@ -311,12 +328,13 @@ object Scanner {
     }
 
     private fun scanLine(
-        line: String, lineNumber: Int, display: String, heuristic: Boolean, testPath: Boolean,
+        line: String, lineNumber: Int, display: String, heuristic: Boolean, testPath: Boolean, allowUnquoted: Boolean,
         options: ScanOptions, hits: MutableList<ScanHit>,
     ) {
         var matchedOnLine = false
-        for (a in extractAssignments(line)) {
-            val finding = SecretDetector.scanLiteral(a.value, a.key, heuristic, options.disabledRules) ?: continue
+        val guess = heuristic && line.length <= MAX_HEURISTIC_LINE
+        for (a in extractAssignments(line, allowUnquoted)) {
+            val finding = SecretDetector.scanLiteral(a.value, a.key, guess, options.disabledRules) ?: continue
             hits += hitOf(finding, display, lineNumber, a.at, testPath)
             matchedOnLine = true
         }
