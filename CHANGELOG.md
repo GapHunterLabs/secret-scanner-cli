@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.2
+
+### Fixed
+
+- **Fewer false positives in source code.** An unquoted `KEY=value` counts only in configuration and shell files
+  (`.env`, `.properties`, `.ini`, `.cfg`, `.conf`, `.toml`, YAML, `.sh`, `.bash`, and a dotenv variant such as
+  `.env.local` named on the command line). In other files an expression
+  such as `privateKey = environment("PRIVATE_KEY")` or `password = os.getenv("DB_PASSWORD")` is no longer reported
+  as a value. Quoted secrets in source code are still found.
+- **Minified lines skip the name + entropy guess.** Lines longer than 2,000 characters are checked only for the
+  exact formats (GitHub, AWS, Stripe and the rest), which are searched on every line as before.
+
 ## 0.3.1
 
 ### Changed
