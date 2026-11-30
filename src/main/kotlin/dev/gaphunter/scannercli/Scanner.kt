@@ -117,10 +117,15 @@ object Scanner {
      * source code the same shape is an expression (`privateKey = environment("KEY")`, `password = os.getenv(...)`),
      * which the unquoted rule took for a value: on 184 real repositories it made almost every false positive.
      * A secret hardcoded in source code is quoted, and the quoted rule still reads it there.
+     * Dotenv variants (`.env.local`, `.env.production`, `docker.env.prod`) end in another word, so `.env.` anywhere
+     * in the name also counts.
      */
     private val UNQUOTED_VALUE_FILES = setOf("env", "properties", "ini", "cfg", "conf", "toml", "yml", "yaml", "sh", "bash")
 
-    internal fun allowsUnquotedValues(fileName: String): Boolean = fileName.substringAfterLast('.', "").lowercase() in UNQUOTED_VALUE_FILES
+    internal fun allowsUnquotedValues(fileName: String): Boolean {
+        val name = fileName.lowercase()
+        return name.substringAfterLast('.', "") in UNQUOTED_VALUE_FILES || ".env." in name
+    }
 
     /**
      * Lines longer than this are minified code (bundles, generated assets): the name + entropy heuristic reads

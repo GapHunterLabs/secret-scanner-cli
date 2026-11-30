@@ -62,6 +62,22 @@ class PrecisionTest {
         assertFalse(Scanner.allowsUnquotedValues("Makefile"))
     }
 
+    /** A file named on the command line is read whatever its extension; a dotenv variant there keeps the unquoted rule. */
+    @Test
+    fun dotenvVariantsNamedOnTheCommandLineStillCount() {
+        for (name in listOf(".env.local", ".env.production", ".ENV.Staging", "docker.env.prod")) {
+            root.listFiles()!!.forEach { it.deleteRecursively() }
+            val file = File(root, name).apply { writeText("API_TOKEN=$v\n") }
+            assertEquals(name, 1, Scanner.scan(file).size)
+        }
+        val source = File(root, "environment.ts").apply { writeText("token = $v\n") }
+        assertEquals("a named source file keeps the quoted-only rule", 0, Scanner.scan(source).size)
+        for (name in listOf("environment.ts", "env.kt", "dotenv.js", "my.envelope", ".envrc.py")) {
+            assertFalse(name, Scanner.allowsUnquotedValues(name))
+        }
+        assertEquals(0, hits("environment.ts", "token = $v\n").size)
+    }
+
     @Test
     fun theHeuristicSkipsMinifiedLinesButExactFormatsDoNot() {
         fun line(total: Int, payload: String) = "var a='" + "x".repeat(total - payload.length - 9) + "';" + payload
