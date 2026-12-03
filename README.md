@@ -116,9 +116,16 @@ java -jar secret-scanner-cli-0.3.2.jar [path...] [options]
   --follow-external-links
                       Also scan through links (symlinks, junctions) that lead
                       outside the scanned folder; not followed by default
+  --staged            Scan what is staged for the next commit (the Git index,
+                      not the files on disk) and say what to do before
+                      committing; blocks on high findings unless --fail-on
+                      or failOn says otherwise
+  --install-hook      Install a Git pre-commit hook that runs --staged
+  --uninstall-hook    Remove that hook (never a hook it did not write)
   --explain <RULE>    Print what a rule finds, why it matters and how to fix it,
                       then exit (for example --explain AWS_ACCESS_KEY)
-  --lang <code>       Language of --explain: en (default) or es
+  --lang <code>       Language of --explain, --staged and the hook: en (default)
+                      or es
   --self-sha256       Print the SHA-256 of this jar or executable and exit
   --expect-sha256 <hex>
                       Refuse to scan (exit 2) unless this jar or executable
@@ -203,6 +210,62 @@ Every rule has an explanation, including `GENERIC_HIGH_ENTROPY`. I checked each
 provider link on 2026-12-03 (the page answered and covers revoking, deleting or
 rotating the credential); providers move their pages, so a link can go stale.
 `--explain` reads nothing and makes no network call.
+
+## Stop a secret before it is committed
+
+```bash
+cd my-repo
+java -jar /path/to/secret-scanner-cli-0.3.2.jar --install-hook
+```
+
+That writes a Git pre-commit hook. From then on every `git commit` scans what
+is staged and, when it finds a credential, stops the commit and says what to
+do, in plain words:
+
+```text
+secret-scanner-cli: this commit was stopped. 1 secret in the staged files:
+
+  .env:1:19  AWS_ACCESS_KEY (high)  AKIA...P8WZ
+
+AWS_ACCESS_KEY: An AWS access key ID, usually stored next to its secret access key.
+  Risk: Anyone who can read this file can act as you, or as your app, in AWS until the credential is revoked.
+  It is not in Git history yet: the commit was stopped before it was made. To fix it:
+    1. Take the value out of the file and load it from an environment variable or a secret manager. Keep files such as .env out of Git with .gitignore.
+    2. Stage the fixed file again (git add -- .env) and commit.
+    3. If this value was ever committed, pushed or shared before, it is already exposed: revoke or rotate it (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html). secret-scanner-cli --explain AWS_ACCESS_KEY lists every step.
+
+Not a secret? Make it look like a placeholder (REPLACE_ME, ${API_KEY}) or add its path to .scannerignore.
+```
+
+The message is written for whoever makes the commit, a person or a coding
+agent: each step is a concrete action. `--install-hook --lang es` writes it in
+Spanish.
+
+How the hook behaves:
+
+- **It scans the staged content, not the files on disk.** With a file partly
+  staged, the two differ, and the commit is what leaks. It also follows the
+  temporary index that `git commit -a` and `git commit <path>` use.
+- **Every staged file counts**, whatever its extension or folder (`.env.local`,
+  a file under `node_modules`), except paths excluded in `.scannerignore` or
+  the configuration at the repository root. Binary files, symlinks and
+  submodules are skipped.
+- **By default it blocks on exact formats only.** The name + entropy guesses
+  (`GENERIC_HIGH_ENTROPY`) are listed without stopping the commit. `failOn` in
+  `.secret-scanner.json` (or `--fail-on`) changes that.
+- **It pins the tool it runs.** The hook calls this exact jar or executable
+  with `--expect-sha256`, so a different file at that path is refused. After
+  updating the tool, run `--install-hook` again.
+- **It never overwrites a hook it did not write.** If a `pre-commit` hook is
+  already there, `--install-hook` leaves it as it is and prints the line to add
+  to it. With husky, add that line to `.husky/pre-commit`. `--uninstall-hook`
+  removes only its own hook.
+- Git skips every hook with `git commit --no-verify`. A pre-commit hook is a
+  safety net on your machine; the GitHub Action below is the check that does
+  not depend on it.
+
+`--staged` also runs on its own (`--format json` or `sarif` for scripts),
+without the hook.
 
 ### How files are read
 

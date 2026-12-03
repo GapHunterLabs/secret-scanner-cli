@@ -278,18 +278,30 @@ object Scanner {
         return Decoding.BINARY
     }
 
-    private fun scanFile(file: File, display: String, options: ScanOptions, stats: ScanStats): List<ScanHit> {
-        val size = file.length()
+    private fun scanFile(file: File, display: String, options: ScanOptions, stats: ScanStats): List<ScanHit> =
+        scanStream({ file.inputStream() }, file.length(), file.name, display, options, stats)
+
+    /**
+     * Scans content that is not a file on disk (a blob from the Git index), with
+     * exactly the rules a file gets: the size limit, the binary and encoding
+     * sniff, and the template and test-path handling by [fileName] and [display].
+     */
+    internal fun scanBlob(content: ByteArray, fileName: String, display: String, options: ScanOptions, stats: ScanStats): List<ScanHit> =
+        scanStream({ content.inputStream() }, content.size.toLong(), fileName, display, options, stats)
+
+    private fun scanStream(
+        open: () -> java.io.InputStream, size: Long, fileName: String, display: String, options: ScanOptions, stats: ScanStats,
+    ): List<ScanHit> {
         if (options.maxFileBytes > 0 && size > options.maxFileBytes) {
             stats.tooLarge += display
             return emptyList()
         }
         val hits = mutableListOf<ScanHit>()
-        val heuristic = !CredentialHeuristic.isTemplateOrGeneratedFile(file.name)
+        val heuristic = !CredentialHeuristic.isTemplateOrGeneratedFile(fileName)
         val testPath = isTestPath(display)
-        val allowUnquoted = allowsUnquotedValues(file.name)
+        val allowUnquoted = allowsUnquotedValues(fileName)
         try {
-            BufferedInputStream(file.inputStream(), 64 * 1024).use { input ->
+            BufferedInputStream(open(), 64 * 1024).use { input ->
                 input.mark(SNIFF_BYTES)
                 val head = ByteArray(SNIFF_BYTES)
                 var n = 0

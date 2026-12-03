@@ -16,6 +16,7 @@ on:
       - 'gradle/**'
       - '.github/workflows/native.yml'
       - '.github/scripts/native-smoke.sh'
+      - '.github/scripts/hook-e2e.sh'
   pull_request:
     branches: [main]
     paths:
@@ -25,6 +26,7 @@ on:
       - 'gradle/**'
       - '.github/workflows/native.yml'
       - '.github/scripts/native-smoke.sh'
+      - '.github/scripts/hook-e2e.sh'
   workflow_dispatch:
 
 # Least privilege: this workflow only reads the repository.
@@ -137,6 +139,13 @@ jobs:
         run: |
           chmod +x .github/scripts/native-smoke.sh
           .github/scripts/native-smoke.sh "$BIN" "$JAR"
+
+      - name: Check the commit hook end to end
+        run: |
+          W="$RUNNER_TEMP"
+          command -v cygpath >/dev/null 2>&1 && W=$(cygpath -u "$RUNNER_TEMP")
+          chmod +x .github/scripts/hook-e2e.sh
+          .github/scripts/hook-e2e.sh "$PWD/$BIN" "$W/hook-e2e"
 
       - name: Record the SHA-256
         run: |
