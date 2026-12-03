@@ -46,9 +46,10 @@ so it runs without a JDK. Before an executable is kept, the workflow checks it
 against the jar it was built from: the same findings in text, JSON and SARIF, the
 same fingerprints, and its own SHA-256 self-check.
 
-For now they exist only as artifacts of that workflow's runs. Downloading one
-needs a GitHub account, artifacts expire, and none is attached to a release. The
-jar above is still the supported way to run the tool.
+Since v0.4.0 they are attached to each
+[GitHub Release](https://github.com/GapHunterLabs/secret-scanner-cli/releases), each
+with a `.sha256` file, and the release notes list their hashes. They are a preview:
+the jar above is still the supported way to run the tool.
 
 **None of these executables is code-signed.** On macOS that has consequences:
 
@@ -68,8 +69,8 @@ jar above is still the supported way to run the tool.
 On Windows, an unsigned executable can trigger a SmartScreen warning. Linux has no
 such check.
 
-Artifacts don't keep file permissions, so on Linux and macOS make the file
-executable after you unzip it:
+A download does not keep file permissions, so on Linux and macOS make the file
+executable first:
 
 ```bash
 chmod +x secret-scanner-cli-macos-arm64
@@ -83,12 +84,12 @@ sha256sum secret-scanner-cli-linux-x64                          # Linux
 certutil -hashfile secret-scanner-cli-windows-x64.exe SHA256    # Windows
 ```
 
-Compare the result with two sources. The `.sha256` file in the same artifact
-shows the download is intact; since it comes in the same zip, it can't show where
-the file came from. The "Record the SHA-256" step in the log of the workflow run
-that built it prints the same hash from GitHub's side, so a match there shows the
-file is the one that run built. Once the executable runs, `--self-sha256` prints
-the hash of the file itself.
+Compare the result with two sources. The `.sha256` file next to it shows the
+download is intact; since it comes from the same place, it can't show where the
+file came from. The "Record the SHA-256" step in the log of the workflow run that
+built it (the release notes link to that run) prints the same hash from GitHub's
+side, so a match there shows the file is the one that run built. Once the
+executable runs, `--self-sha256` prints the hash of the file itself.
 
 ## Usage
 
