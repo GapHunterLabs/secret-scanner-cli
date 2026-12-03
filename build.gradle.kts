@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "dev.gaphunter.scannercli"
-version = "0.4.0"
+version = "0.4.1"
 
 repositories {
     mavenCentral()
@@ -25,6 +25,11 @@ tasks.test {
     systemProperty("scanner.stress", project.hasProperty("stress").toString())
     // A fixed heap so the stress numbers (time and peak memory) compare between machines and runs.
     maxHeapSize = "512m"
+    // Some tests read these files; declared as inputs so a change to them reruns the tests instead of
+    // leaving an up-to-date result from before the change.
+    inputs.files("action.yml", "README.md", "CHANGELOG.md")
+    inputs.dir(".github")
+    inputs.dir("checksums")
 }
 
 // Deliberately NOT applying the `application` plugin: this project only

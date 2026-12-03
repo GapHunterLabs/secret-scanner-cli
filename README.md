@@ -1,3 +1,5 @@
+<p><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/icon-dark.svg"><img src="docs/media/icon.svg" width="96" height="96" alt="secret-scanner-cli icon"></picture></p>
+
 # secret-scanner-cli
 
 Local, offline secret scanning from the command line or a GitHub Action:
@@ -18,7 +20,7 @@ repositories it cut the name + entropy findings from 75 to 0, 3 to 1,
 and 227 to 147 (the rest are cryptography test vectors in a vendored Go
 toolchain), while the exact-format findings stayed the same.
 
-**Status: v0.4.0.** Built as a companion channel to Gap Hunter Labs'
+**Status: v0.4.1.** Built as a companion channel to Gap Hunter Labs'
 [api-security-companion](https://github.com/GapHunterLabs/api-security-companion)
 IntelliJ plugin: its detection rules
 ([`SecretDetector.kt`](src/main/kotlin/dev/gaphunter/scannercli/SecretDetector.kt)
@@ -35,7 +37,7 @@ Requires JDK 21.
 git clone https://github.com/GapHunterLabs/secret-scanner-cli.git
 cd secret-scanner-cli
 ./gradlew shadowJar
-java -jar build/libs/secret-scanner-cli-0.4.0.jar --help
+java -jar build/libs/secret-scanner-cli-0.4.1.jar --help
 ```
 
 ### Native executables (preview, not signed)
@@ -46,9 +48,10 @@ so it runs without a JDK. Before an executable is kept, the workflow checks it
 against the jar it was built from: the same findings in text, JSON and SARIF, the
 same fingerprints, and its own SHA-256 self-check.
 
-For now they exist only as artifacts of that workflow's runs. Downloading one
-needs a GitHub account, artifacts expire, and none is attached to a release. The
-jar above is still the supported way to run the tool.
+Since v0.4.0 they are attached to each
+[GitHub Release](https://github.com/GapHunterLabs/secret-scanner-cli/releases), each
+with a `.sha256` file, and the release notes list their hashes. They are a preview:
+the jar above is still the supported way to run the tool.
 
 **None of these executables is code-signed.** On macOS that has consequences:
 
@@ -68,8 +71,8 @@ jar above is still the supported way to run the tool.
 On Windows, an unsigned executable can trigger a SmartScreen warning. Linux has no
 such check.
 
-Artifacts don't keep file permissions, so on Linux and macOS make the file
-executable after you unzip it:
+A download does not keep file permissions, so on Linux and macOS make the file
+executable first:
 
 ```bash
 chmod +x secret-scanner-cli-macos-arm64
@@ -83,17 +86,17 @@ sha256sum secret-scanner-cli-linux-x64                          # Linux
 certutil -hashfile secret-scanner-cli-windows-x64.exe SHA256    # Windows
 ```
 
-Compare the result with two sources. The `.sha256` file in the same artifact
-shows the download is intact; since it comes in the same zip, it can't show where
-the file came from. The "Record the SHA-256" step in the log of the workflow run
-that built it prints the same hash from GitHub's side, so a match there shows the
-file is the one that run built. Once the executable runs, `--self-sha256` prints
-the hash of the file itself.
+Compare the result with two sources. The `.sha256` file next to it shows the
+download is intact; since it comes from the same place, it can't show where the
+file came from. The "Record the SHA-256" step in the log of the workflow run that
+built it (the release notes link to that run) prints the same hash from GitHub's
+side, so a match there shows the file is the one that run built. Once the
+executable runs, `--self-sha256` prints the hash of the file itself.
 
 ## Usage
 
 ```text
-java -jar secret-scanner-cli-0.4.0.jar [path...] [options]
+java -jar secret-scanner-cli-0.4.1.jar [path...] [options]
 
   path...             Directories and/or files to scan (default: current directory)
   --format <fmt>      Output format: text (default), sarif or json
@@ -140,7 +143,7 @@ Exit codes: 0 = no findings at the --fail-on level, 1 = findings at that level,
 Example:
 
 ```text
-$ java -jar secret-scanner-cli-0.4.0.jar my-repo
+$ java -jar secret-scanner-cli-0.4.1.jar my-repo
 my-repo/.env:1:19: [AWS_ACCESS_KEY] [high] Looks like an AWS access key ID (AKIA...WZ8K)
 my-repo/tests/fixtures/app.yaml:4:13: [GENERIC_HIGH_ENTROPY] [medium] Assigned to 'API_KEY_PROD' and looks like a real credential, not a placeholder or a reference (q7Lm...3Nb6) [test-or-example]
 
@@ -194,7 +197,7 @@ it, with a link to the provider's own page on revoking or rotating that
 credential where there is one. `--lang es` prints it in Spanish.
 
 ```text
-$ java -jar secret-scanner-cli-0.4.0.jar --explain AWS_ACCESS_KEY
+$ java -jar secret-scanner-cli-0.4.1.jar --explain AWS_ACCESS_KEY
 AWS_ACCESS_KEY (high): An AWS access key ID, usually stored next to its secret access key.
 
 Risk: Anyone who can read this file can act as you, or as your app, in AWS until the credential is revoked.
@@ -215,7 +218,7 @@ rotating the credential); providers move their pages, so a link can go stale.
 
 ```bash
 cd my-repo
-java -jar /path/to/secret-scanner-cli-0.4.0.jar --install-hook
+java -jar /path/to/secret-scanner-cli-0.4.1.jar --install-hook
 ```
 
 That writes a Git pre-commit hook. From then on every `git commit` scans what
@@ -350,7 +353,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.0
+      - uses: GapHunterLabs/secret-scanner-cli@v0.4.1
         with:
           path: '.'
 ```
@@ -358,7 +361,7 @@ jobs:
 ### Gradual adoption: fail only on exact formats, report the rest
 
 ```yaml
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.0
+      - uses: GapHunterLabs/secret-scanner-cli@v0.4.1
         with:
           fail-on: 'high'
           config: '.secret-scanner.json'
@@ -370,7 +373,7 @@ jobs:
 permissions:
   contents: read
 # ...
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.0
+      - uses: GapHunterLabs/secret-scanner-cli@v0.4.1
         with:
           fail-on-find: 'false'
           upload-sarif: 'false'
@@ -397,7 +400,7 @@ How the action is hardened:
   reports `src/Config.kt`); no absolute path is ever written.
 
 To check that the jar you run is the one you expect, pin its SHA-256 in the
-workflow: `java -jar secret-scanner-cli-0.4.0.jar --expect-sha256 <hex> .`
+workflow: `java -jar secret-scanner-cli-0.4.1.jar --expect-sha256 <hex> .`
 refuses to scan (exit 2) on any other artifact. `--self-sha256` prints it, and
 the JSON and SARIF reports record it.
 

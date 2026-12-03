@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.4.1
+
+### Added
+
+- **An icon** in `docs/media/` (SVG for light and dark backgrounds, PNG at 256 and 512 px), shown at the top of
+  the README.
+
+### Changed
+
+- **The native executables are attached to the release** (since v0.4.0), each with a `.sha256` file, built by
+  the workflow run on the release commit. They are still a preview and not code-signed; the README says how to check
+  them before running one.
+
+### Fixed
+
+- **The GitHub Action works in repositories that do not use Gradle.** It set up Java with `cache: 'gradle'`, and
+  `actions/setup-java` looks for the files that key that cache in the calling repository, not in the action's
+  own folder. Without them it failed the step, so the action stopped before scanning in every repository without
+  Gradle files, on Linux, macOS and Windows. I confirmed it at `@v0.4.0`; every earlier tag asks for the same
+  cache. The action no longer asks for
+  that cache; a test fails if it comes back. I found it by running the published `@v0.4.0` from a separate
+  repository.
+
 ## 0.4.0
 
 ### Added

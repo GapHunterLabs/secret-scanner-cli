@@ -437,6 +437,24 @@ class CliFeaturesTest {
     }
 
     @Test
+    fun theActionDoesNotDependOnTheCallersRepositoryLayout() {
+        // setup-java keys its cache on files in the caller's workspace and fails without them, so a `cache:` input
+        // made the action stop before scanning in every repository that does not use Gradle (found in 0.4.0).
+        val project = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "action.yml").isFile }
+        val steps = File(project, "action.yml").readText().substringAfter("runs:").split(Regex("""(?m)^    - """)).drop(1)
+        val setupJava = steps.filter { it.contains("uses: actions/setup-java@") }
+        assertEquals("one setup-java step", 1, setupJava.size)
+        val inputs = setupJava.single().lines().filter { !it.trimStart().startsWith("#") }
+        for (key in listOf("cache:", "cache-dependency-path:")) {
+            assertFalse("setup-java in action.yml must not set $key", inputs.any { it.trimStart().startsWith(key) })
+        }
+        for (step in steps) {
+            val code = step.lines().filter { !it.trimStart().startsWith("#") }.joinToString(" ")
+            assertFalse("no step reads hashFiles() of the caller's workspace", code.contains("hashFiles("))
+        }
+    }
+
+    @Test
     fun everyStoredChecksumNamesItsOwnVersionAndTheActionChecksBeforeRunning() {
         val project = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "action.yml").isFile }
         val sums = File(project, "checksums").listFiles { f -> f.name.endsWith(".jar.sha256") }.orEmpty()
