@@ -64,9 +64,10 @@ java -jar secret-scanner-cli-0.3.2.jar [path...] [options]
   --follow-external-links
                       Also scan through links (symlinks, junctions) that lead
                       outside the scanned folder; not followed by default
-  --self-sha256       Print the SHA-256 of this jar and exit
+  --self-sha256       Print the SHA-256 of this jar or executable and exit
   --expect-sha256 <hex>
-                      Refuse to scan (exit 2) unless this jar has that SHA-256
+                      Refuse to scan (exit 2) unless this jar or executable
+                      has that SHA-256
   --banner / --no-banner
   --version, -h / --help
 

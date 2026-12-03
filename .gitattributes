@@ -1,2 +1,6 @@
 # sha256sum -c needs LF line endings in the stored checksums, on every platform
 checksums/*.sha256 text eol=lf
+
+# Shell scripts run under bash on every CI runner, Windows included: keep them LF.
+*.sh text eol=lf
+gradlew text eol=lf

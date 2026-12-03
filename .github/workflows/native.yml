@@ -1,0 +1,137 @@
+name: Native binaries
+
+# Builds a native executable (no JDK needed to run it) on Linux, macOS and
+# Windows, and checks each one against the jar it was built from. Nothing is
+# published: the binaries are kept as workflow artifacts only.
+on:
+  push:
+    paths:
+      - 'src/main/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle/**'
+      - '.github/workflows/native.yml'
+      - '.github/scripts/native-smoke.sh'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/main/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle/**'
+      - '.github/workflows/native.yml'
+      - '.github/scripts/native-smoke.sh'
+  workflow_dispatch:
+
+# Least privilege: this workflow only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: native (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # march: x64 builds target the oldest x86-64 CPUs (the default is x86-64-v3, a
+        # 2015-era baseline); the AArch64 default (armv8-a) is already the baseline.
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+            march: '-march=compatibility'
+          - os: macos-latest
+            target: macos-arm64
+            march: ''
+          - os: windows-latest
+            target: windows-x64
+            march: '-march=compatibility'
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90  # v1.6.10
+        with:
+          java-version: '21'
+          distribution: 'graalvm-community'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: 'gradle'
+          native-image-job-reports: 'true'
+
+      - name: Build the jar
+        run: |
+          chmod +x ./gradlew
+          ./gradlew shadowJar --console=plain
+
+      - name: Find the jar
+        run: |
+          shopt -s nullglob
+          jars=(build/libs/secret-scanner-cli-*.jar)
+          [ "${#jars[@]}" = 1 ] || { echo "::error::expected one jar in build/libs, found ${#jars[@]}: ${jars[*]}"; exit 1; }
+          echo "JAR=${jars[0]}" >> "$GITHUB_ENV"
+
+      # native-image runs inside dist/ with the jar's absolute path, so -o is a
+      # plain file name and the output lands in dist/ on every platform.
+      - name: Build the native executable (Linux, macOS)
+        if: runner.os != 'Windows'
+        env:
+          MARCH: ${{ matrix.march }}
+        run: |
+          JAR_ABS="$PWD/$JAR"
+          mkdir -p dist
+          cd dist
+          native-image --no-fallback $MARCH -jar "$JAR_ABS" -o secret-scanner-cli
+
+      # PowerShell, not Git Bash: native-image is a .cmd launcher on Windows, which
+      # bash does not resolve, and Git Bash puts its own /usr/bin first on PATH, where
+      # a coreutils `link` can shadow MSVC's link.exe. setup-graalvm has already
+      # exported the vcvarsall environment (Path, INCLUDE, LIB) for this step.
+      - name: Build the native executable (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          MARCH: ${{ matrix.march }}
+        run: |
+          if (-not (Get-Command cl.exe -ErrorAction SilentlyContinue)) {
+            Write-Output "::warning::cl.exe is not on PATH; native-image will try to find Visual Studio by itself"
+          }
+          $jarAbs = (Resolve-Path -LiteralPath $env:JAR).Path
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Set-Location dist
+          $niArgs = @('--no-fallback')
+          if ($env:MARCH) { $niArgs += $env:MARCH }
+          $niArgs += @('-jar', $jarAbs, '-o', 'secret-scanner-cli')
+          native-image @niArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Name the executable
+        run: |
+          ext=''
+          [ "$RUNNER_OS" = 'Windows' ] && ext='.exe'
+          built="dist/secret-scanner-cli$ext"
+          [ -f "$built" ] || { echo "::error::native-image did not produce $built"; ls -la dist; exit 1; }
+          out="dist/secret-scanner-cli-${{ matrix.target }}$ext"
+          mv "$built" "$out"
+          echo "BIN=$out" >> "$GITHUB_ENV"
+          ls -la dist
+
+      - name: Check the executable against the jar
+        run: |
+          chmod +x .github/scripts/native-smoke.sh
+          .github/scripts/native-smoke.sh "$BIN" "$JAR"
+
+      - name: Record the SHA-256
+        run: |
+          cd dist
+          F=$(basename "$BIN")
+          if command -v sha256sum >/dev/null 2>&1; then sha256sum "$F"; else shasum -a 256 "$F"; fi > "$F.sha256"
+          cat "$F.sha256"
+
+      - name: Upload the executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: secret-scanner-cli-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error

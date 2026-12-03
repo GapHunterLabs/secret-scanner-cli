@@ -67,9 +67,11 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
 
     // ---- everything below is checked before a single file is read ----
     args.expectSha256?.let { expected ->
-        val actual = selfSha256() ?: pathError(io, "--expect-sha256: this run is not from a jar, so there is no artifact to check")
+        val artifact = locateSelfArtifact()
+            ?: pathError(io, "--expect-sha256: this run is not from a jar or a native executable, so there is no artifact to check")
+        val actual = sha256Of(artifact.file)
         if (!actual.equals(expected, ignoreCase = true)) {
-            pathError(io, "--expect-sha256: the running jar is $actual, expected $expected; refusing to scan with an unexpected artifact")
+            pathError(io, "--expect-sha256: the running ${artifact.kind.label} is $actual, expected $expected; refusing to scan with an unexpected artifact")
         }
     }
     for (p in args.paths) if (!inWd(p).exists()) pathError(io, "path not found: ${consoleSafe(p.path)}")
@@ -260,8 +262,9 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
             }
             "--version" -> { io.out.println("secret-scanner-cli $VERSION"); return null }
             "--self-sha256" -> {
-                val sha = selfSha256() ?: pathError(io, "--self-sha256: this run is not from a jar")
-                io.out.println("$sha  secret-scanner-cli-$VERSION.jar")
+                val artifact = locateSelfArtifact() ?: pathError(io, "--self-sha256: this run is not from a jar or a native executable")
+                val name = if (artifact.kind == SelfArtifact.Kind.JAR) "secret-scanner-cli-$VERSION.jar" else consoleSafe(artifact.file.name)
+                io.out.println("${sha256Of(artifact.file)}  $name")
                 return null
             }
             "-h", "--help" -> {
@@ -351,16 +354,44 @@ internal fun outFileProblem(out: File, isWindows: Boolean = System.getProperty("
     }
 }
 
-/** SHA-256 of the jar this code runs from, or null when it runs from classes (tests, an IDE). */
-internal fun selfSha256(): String? {
-    val location = try {
-        File(Scanner::class.java.protectionDomain.codeSource.location.toURI())
-    } catch (e: Exception) {
-        return null
+/** The file this code runs from: the jar on a JVM, the executable itself in a native image. */
+internal data class SelfArtifact(val file: File, val kind: Kind) {
+    enum class Kind(val label: String) { JAR("jar"), NATIVE("executable") }
+}
+
+/** True only inside a GraalVM native image at run time (the property is set by the image, never by a JVM). */
+internal fun isNativeImage(): Boolean = System.getProperty("org.graalvm.nativeimage.imagecode") == "runtime"
+
+/**
+ * Finds the artifact to hash for --self-sha256, --expect-sha256 and the reports.
+ *
+ * Each mode looks in one place only and never falls back to the other: on a JVM
+ * the process executable is `java`, so hashing it would let any jar pass a check
+ * pinned to the JDK; in a native image there is no jar, and a code source that
+ * points somewhere else must not stand in for the binary. Anything not found is
+ * null, which the command line turns into exit 2.
+ */
+internal fun locateSelfArtifact(
+    nativeImage: Boolean = isNativeImage(),
+    executable: () -> String? = { ProcessHandle.current().info().command().orElse(null) },
+    codeSource: () -> File? = { File(Scanner::class.java.protectionDomain.codeSource.location.toURI()) },
+): SelfArtifact? {
+    if (nativeImage) {
+        val path = try { executable() } catch (e: Exception) { null }
+        if (path.isNullOrBlank()) return null
+        val file = File(path)
+        return if (file.isFile) SelfArtifact(file, SelfArtifact.Kind.NATIVE) else null
     }
-    if (!location.isFile || !location.name.endsWith(".jar")) return null
+    val file = try { codeSource() } catch (e: Exception) { null } ?: return null
+    return if (file.isFile && file.name.endsWith(".jar")) SelfArtifact(file, SelfArtifact.Kind.JAR) else null
+}
+
+/** SHA-256 of the artifact this code runs from, or null when there is none (tests and IDEs run from classes). */
+internal fun selfSha256(): String? = locateSelfArtifact()?.let { sha256Of(it.file) }
+
+internal fun sha256Of(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
-    location.inputStream().use { input ->
+    file.inputStream().use { input ->
         val buf = ByteArray(64 * 1024)
         while (true) {
             val n = input.read(buf)
@@ -413,9 +444,10 @@ private fun printHelp(stream: PrintStream) {
           --follow-external-links
                               Also scan through links (symlinks, junctions) that lead
                               outside the scanned folder; not followed by default
-          --self-sha256       Print the SHA-256 of this jar and exit
+          --self-sha256       Print the SHA-256 of this jar or executable and exit
           --expect-sha256 <hex>
-                              Refuse to scan (exit 2) unless this jar has that SHA-256
+                              Refuse to scan (exit 2) unless this jar or executable
+                              has that SHA-256
           --banner            Always print the startup banner
           --no-banner         Never print the startup banner
           --version           Print version and exit
