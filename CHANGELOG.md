@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 ### Added
 
@@ -9,8 +9,8 @@
 
 ### Changed
 
-- **The native executables are attached to the v0.4.0 release**, each with a `.sha256` file, built by the
-  workflow run on that tag's commit. They are still a preview and not code-signed; the README says how to check
+- **The native executables are attached to the release** (since v0.4.0), each with a `.sha256` file, built by
+  the workflow run on the release commit. They are still a preview and not code-signed; the README says how to check
   them before running one.
 
 ### Fixed
