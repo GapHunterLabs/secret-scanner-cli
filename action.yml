@@ -1,5 +1,5 @@
 name: 'Gap Hunter Labs Secret Scanner'
-description: 'Local, offline secret scanning (32 exact credential formats plus a strict name + entropy check) with SARIF output for GitHub code scanning. No network calls.'
+description: 'Offline secret scanning: 32 exact credential formats plus a strict name + entropy check, with SARIF for code scanning.'
 author: 'Gap Hunter Labs'
 branding:
   icon: 'shield'

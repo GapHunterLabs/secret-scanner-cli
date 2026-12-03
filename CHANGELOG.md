@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 ### Added
 
@@ -16,6 +16,12 @@
   staged in the Git index (also the temporary index of `git commit -a`), not the files on disk, and says what to do
   before committing, in English or Spanish. By default only exact formats block the commit; name + entropy guesses
   are listed. The hook pins the tool's SHA-256. CI checks it end to end with real commits on Linux, macOS and Windows.
+
+### Changed
+
+- **The GitHub Action runs on Node 24 actions.** `actions/setup-java` and `github/codeql-action/upload-sarif` are
+  pinned to releases that run on Node 24, so a workflow using this action no longer gets the Node 20 deprecation
+  warning. They stay pinned to a full commit SHA.
 
 ### Fixed
 
