@@ -40,7 +40,7 @@ class SelfArtifactTest {
 
     @Test
     fun onAJvmTheJarIsTheArtifact() {
-        val jar = file("secret-scanner-cli-0.3.2.jar")
+        val jar = file("secret-scanner-cli-0.4.0.jar")
         val a = locateSelfArtifact(nativeImage = false, executable = noExecutable, codeSource = { jar })!!
         assertEquals(SelfArtifact.Kind.JAR, a.kind)
         assertEquals(jar, a.file)
@@ -80,7 +80,7 @@ class SelfArtifactTest {
     @Test
     fun inANativeImageAJarIsNeverAFallback() {
         // A code source pointing at a real jar must not stand in for a binary that cannot find itself.
-        val jar = file("secret-scanner-cli-0.3.2.jar")
+        val jar = file("secret-scanner-cli-0.4.0.jar")
         assertNull(locateSelfArtifact(nativeImage = true, executable = { null }, codeSource = { jar }))
         assertNull(locateSelfArtifact(nativeImage = true, executable = { File(wd, "gone").path }, codeSource = { jar }))
     }
