@@ -11,6 +11,9 @@ set -euo pipefail
 BIN=$1
 JAR=$2
 ARTIFACT=${3:-$1}
+# A bare file name would be looked up on PATH instead of run from here.
+case "$BIN" in */*) ;; *) BIN="./$BIN" ;; esac
+case "$ARTIFACT" in */*) ;; *) ARTIFACT="./$ARTIFACT" ;; esac
 FIXTURE=src/test/resources/demo-fixture
 ZEROS=0000000000000000000000000000000000000000000000000000000000000000
 
@@ -26,6 +29,7 @@ clean() { tr -d '\r' <"$1"; }
 
 # A missing tool would make the comparisons below compare two empty outputs and pass.
 for tool in java jq diff; do command -v "$tool" >/dev/null 2>&1 || fail "$tool is not on PATH"; done
+[ -f "$BIN" ] || fail "no executable at $BIN"
 [ -f "$ARTIFACT" ] || fail "no file to hash at $ARTIFACT"
 [ -d "$FIXTURE" ] || fail "run from the repository root (no $FIXTURE)"
 EXPECTED=$(sha "$ARTIFACT")
@@ -36,8 +40,9 @@ run jv java -jar "$JAR" --version >/dev/null
 diff <(clean "$T/nv.out") <(clean "$T/jv.out") >/dev/null || fail "--version differs from the jar"
 pass "--version: $(clean "$T/nv.out")"
 
-[ "$(run nh "$BIN" --help --no-banner)" = 0 ] || fail "--help exit code"
-run jh java -jar "$JAR" --help --no-banner >/dev/null
+# --no-banner first: --help prints and exits as soon as it is read.
+[ "$(run nh "$BIN" --no-banner --help)" = 0 ] || fail "--help exit code"
+run jh java -jar "$JAR" --no-banner --help >/dev/null
 diff <(clean "$T/nh.out") <(clean "$T/jh.out") >/dev/null || fail "--help differs from the jar"
 pass "--help matches the jar"
 
