@@ -60,10 +60,14 @@ jobs:
           cache: 'gradle'
           native-image-job-reports: 'true'
 
+      # --no-daemon: a daemon left running holds Windows file locks on
+      # ~/.gradle/caches/**/*.lock, so setup-graalvm's post-job cache save fails
+      # there ("Device or resource busy") and the Gradle cache is never stored.
+      # Each job runs Gradle once, so a daemon gains nothing.
       - name: Build the jar
         run: |
           chmod +x ./gradlew
-          ./gradlew shadowJar --console=plain
+          ./gradlew shadowJar --no-daemon --console=plain
 
       - name: Find the jar
         run: |
