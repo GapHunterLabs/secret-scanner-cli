@@ -254,7 +254,8 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
     var i = 0
     while (i < rawArgs.size) {
         when (val arg = rawArgs[i]) {
-            "--format", "--out", "--fail-on", "--config", "--max-file-size", "--max-findings", "--reveal", "--expect-sha256" ->
+            "--format", "--out", "--fail-on", "--config", "--max-file-size", "--max-findings", "--reveal", "--expect-sha256",
+            "--explain", "--lang" ->
                 once(arg, value(++i, arg))
             "--exclude" -> excludes += value(++i, arg)
             "--no-fail", "--banner", "--no-banner", "--follow-external-links", "--quiet", "--verbose", "--no-config", "--dry-run" -> {
@@ -293,6 +294,19 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
     conflict("--no-fail", "--fail-on")
     conflict("--config", "--no-config")
 
+    val lang = single["--lang"]?.let { code ->
+        Lang.parse(code) ?: usageError(io, "unknown --lang '${consoleSafe(code)}' (expected ${Lang.entries.joinToString("|") { it.code }})")
+    }
+    single["--explain"]?.let { rule ->
+        // --explain prints and exits: a scan flag or a path next to it would be silently ignored, so it is refused.
+        val extra = (single.keys - setOf("--explain", "--lang")) + (switches - setOf("--banner", "--no-banner"))
+        if (extra.isNotEmpty()) usageError(io, "--explain takes no other option (got ${extra.sorted().joinToString()})")
+        if (paths.isNotEmpty()) usageError(io, "--explain takes a rule id, not a path (got ${consoleSafe(paths.first().path)})")
+        explain(io, rule, lang ?: Lang.EN)
+        return null
+    }
+    if (lang != null) usageError(io, "--lang applies only to --explain")
+
     val format = single["--format"] ?: "text"
     if (format !in FORMATS) usageError(io, "unknown --format '$format' (expected ${FORMATS.joinToString("|")})")
     val failOn = single["--fail-on"]?.also {
@@ -320,6 +334,22 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
         maxFileSizeMb = maxFileSize, maxFindings = maxFindings, reveal = reveal, dryRun = "--dry-run" in switches,
         expectSha256 = expect,
     )
+}
+
+/** `--explain <RULE>`: what the rule finds, why it matters and what to do, in [lang]. Case does not matter. */
+private fun explain(io: Io, rule: String, lang: Lang) {
+    val id = rule.trim().uppercase()
+    val r = RemediationCatalog.of(id, lang)
+        ?: usageError(io, "unknown rule '${consoleSafe(rule)}' for --explain (rules: ${RemediationCatalog.RULE_IDS.joinToString(", ")})")
+    io.out.println(renderExplanation(id, r, lang))
+}
+
+internal fun renderExplanation(id: String, r: Remediation, lang: Lang): String {
+    val severity = SecretDetector.RULES[id]?.second?.label ?: ""
+    val (riskLabel, stepsLabel) = if (lang == Lang.EN) "Risk" to "What to do" else "Riesgo" to "Qué hacer"
+    val lines = mutableListOf("$id ($severity): ${r.title}.", "", "$riskLabel: ${r.risk}", "", "$stepsLabel:")
+    r.steps.forEachIndexed { n, s -> lines += "  ${n + 1}. $s" }
+    return lines.joinToString("\n")
 }
 
 private val WINDOWS_RESERVED = Regex("""(?i)^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$""")
@@ -444,6 +474,9 @@ private fun printHelp(stream: PrintStream) {
           --follow-external-links
                               Also scan through links (symlinks, junctions) that lead
                               outside the scanned folder; not followed by default
+          --explain <RULE>    Print what a rule finds, why it matters and how to fix it,
+                              then exit (for example --explain AWS_ACCESS_KEY)
+          --lang <code>       Language of --explain: en (default) or es
           --self-sha256       Print the SHA-256 of this jar or executable and exit
           --expect-sha256 <hex>
                               Refuse to scan (exit 2) unless this jar or executable

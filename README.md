@@ -116,6 +116,9 @@ java -jar secret-scanner-cli-0.3.2.jar [path...] [options]
   --follow-external-links
                       Also scan through links (symlinks, junctions) that lead
                       outside the scanned folder; not followed by default
+  --explain <RULE>    Print what a rule finds, why it matters and how to fix it,
+                      then exit (for example --explain AWS_ACCESS_KEY)
+  --lang <code>       Language of --explain: en (default) or es
   --self-sha256       Print the SHA-256 of this jar or executable and exit
   --expect-sha256 <hex>
                       Refuse to scan (exit 2) unless this jar or executable
@@ -176,6 +179,30 @@ ones that need a nearby keyword to be precise. Findings under a test or example
 path (`test/`, `fixtures/`, `examples/`, `*Test.kt`, `*.spec.ts`, `test_*.py`...)
 are tagged `test-or-example`; their severity does not change, because a real
 token committed in `tests/` is still a leak.
+
+### What to do about a finding
+
+`--explain <RULE>` prints what a rule finds, why it matters and the steps to fix
+it, with a link to the provider's own page on revoking or rotating that
+credential where there is one. `--lang es` prints it in Spanish.
+
+```text
+$ java -jar secret-scanner-cli-0.3.2.jar --explain AWS_ACCESS_KEY
+AWS_ACCESS_KEY (high): An AWS access key ID, usually stored next to its secret access key.
+
+Risk: Anyone who can read this file can act as you, or as your app, in AWS until the credential is revoked.
+
+What to do:
+  1. Revoke or rotate it in AWS now. Deleting it from the file does not undo the leak: it stays in Git history and in every copy already pushed or shared.
+  2. How to do it, from AWS: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html
+  3. Put the new value in an environment variable or a secret manager, not in the code, and keep files such as .env out of Git with .gitignore.
+  4. If the file was already pushed or shared, check AWS's activity or usage logs for anything you don't recognize.
+```
+
+Every rule has an explanation, including `GENERIC_HIGH_ENTROPY`. I checked each
+provider link on 2026-12-03 (the page answered and covers revoking, deleting or
+rotating the credential); providers move their pages, so a link can go stale.
+`--explain` reads nothing and makes no network call.
 
 ### How files are read
 
