@@ -3,8 +3,12 @@ name: Native binaries
 # Builds a native executable (no JDK needed to run it) on Linux, macOS and
 # Windows, and checks each one against the jar it was built from. Nothing is
 # published: the binaries are kept as workflow artifacts only.
+# Push only on main: a pull request already runs this through pull_request, and a
+# push trigger on every branch ran it twice per pull request, asking for two of
+# the scarce macOS arm64 runners instead of one.
 on:
   push:
+    branches: [main]
     paths:
       - 'src/main/**'
       - 'build.gradle.kts'
@@ -31,21 +35,29 @@ jobs:
   native:
     name: native (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    # Counts from the moment a runner picks the job up, not the time it waits in
+    # the queue. It stops a hung build early; it does not shorten a wait for a runner.
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
         # march: x64 builds target the oldest x86-64 CPUs (the default is x86-64-v3, a
         # 2015-era baseline); the AArch64 default (armv8-a) is already the baseline.
+        # timeout: macOS gets 20 minutes (a full run takes about 4); Linux and Windows
+        # keep GitHub's default of 360.
         include:
           - os: ubuntu-latest
             target: linux-x64
             march: '-march=compatibility'
+            timeout: 360
           - os: macos-latest
             target: macos-arm64
             march: ''
+            timeout: 20
           - os: windows-latest
             target: windows-x64
             march: '-march=compatibility'
+            timeout: 360
     defaults:
       run:
         shell: bash
