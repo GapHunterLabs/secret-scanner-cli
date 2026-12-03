@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Added
+
+- **An icon** in `docs/media/` (SVG for light and dark backgrounds, PNG at 256 and 512 px), shown at the top of
+  the README.
+
 ### Changed
 
 - **The native executables are attached to the v0.4.0 release**, each with a `.sha256` file, built by the

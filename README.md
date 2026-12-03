@@ -1,3 +1,5 @@
+<p><picture><source media="(prefers-color-scheme: dark)" srcset="docs/media/icon-dark.svg"><img src="docs/media/icon.svg" width="96" height="96" alt="secret-scanner-cli icon"></picture></p>
+
 # secret-scanner-cli
 
 Local, offline secret scanning from the command line or a GitHub Action:
