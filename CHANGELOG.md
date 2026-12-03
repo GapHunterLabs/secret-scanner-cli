@@ -11,8 +11,17 @@
 - **`--explain <RULE>` says what to do about a finding.** For each of the 33 rules: what it finds, why it matters,
   and the steps to fix it, with a link to the provider's own page on revoking or rotating that credential where
   there is one (checked on 2026-12-03). `--lang es` prints it in Spanish. It reads no file and makes no network call.
+- **A pre-commit hook that stops a secret before it is committed.** `--install-hook` writes it; `--uninstall-hook`
+  removes it, and neither ever touches a hook it did not write. The hook runs `--staged`, which scans the content
+  staged in the Git index (also the temporary index of `git commit -a`), not the files on disk, and says what to do
+  before committing, in English or Spanish. By default only exact formats block the commit; name + entropy guesses
+  are listed. The hook pins the tool's SHA-256. CI checks it end to end with real commits on Linux, macOS and Windows.
 
 ### Fixed
+
+- **Output to a pipe or a file is UTF-8 on every platform.** On Windows it used the platform encoding
+  (often Windows-1252), so a JSON or SARIF report with a non-ASCII path was not valid UTF-8. A console keeps its own
+  code page.
 
 - **Self-verification works in a native executable.** `--self-sha256`, `--expect-sha256` and the `sha256` in the
   JSON and SARIF reports hash the jar on a JVM and the executable itself in a native image. Neither mode falls back

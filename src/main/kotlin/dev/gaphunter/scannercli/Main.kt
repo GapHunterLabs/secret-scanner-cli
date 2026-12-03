@@ -29,6 +29,10 @@ private data class Args(
     val reveal: Int?,
     val dryRun: Boolean,
     val expectSha256: String?,
+    val staged: Boolean = false,
+    val installHook: Boolean = false,
+    val uninstallHook: Boolean = false,
+    val lang: Lang? = null,
 )
 
 /** Thrown to end a run with an exit code; caught only by [cliMain]. */
@@ -38,8 +42,16 @@ private class CliExit(val code: Int) : RuntimeException(null, null, false, false
 private class Io(val out: PrintStream, val err: PrintStream, val isConsole: Boolean)
 
 fun main(rawArgs: Array<String>) {
-    val code = cliMain(rawArgs, System.out, System.err, System.console() != null)
-    System.out.flush()
+    val console = System.console() != null
+    // Not a console (a pipe, a file, Git relaying a hook's output): always UTF-8. The JVM would otherwise use the
+    // platform encoding, Windows-1252 on many Windows machines, which turned "tú" into an invalid byte in Git's
+    // UTF-8 terminal and made a JSON or SARIF report with a non-ASCII path invalid. A real console keeps the
+    // JVM's own conversion to the console's code page.
+    val out = if (console) System.out else PrintStream(java.io.BufferedOutputStream(java.io.FileOutputStream(java.io.FileDescriptor.out), 1 shl 16), false, "UTF-8")
+    val err = if (console) System.err else PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.err), true, "UTF-8")
+    val code = cliMain(rawArgs, out, err, console)
+    out.flush()
+    err.flush()
     if (code != 0) exitProcess(code)
 }
 
@@ -64,6 +76,7 @@ internal fun cliMain(
 private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
     val args = parseArgs(rawArgs, io) ?: return 0
     fun inWd(f: File) = if (f.isAbsolute) f else File(workingDir, f.path)
+    if (args.installHook || args.uninstallHook) return hook(args, io, workingDir)
 
     // ---- everything below is checked before a single file is read ----
     args.expectSha256?.let { expected ->
@@ -77,8 +90,16 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
     for (p in args.paths) if (!inWd(p).exists()) pathError(io, "path not found: ${consoleSafe(p.path)}")
     args.outFile?.let { o -> outFileProblem(inWd(o))?.let { pathError(io, it) } }
 
-    val config = loadConfig(args, io, workingDir)
-    val ignoreFile = File(workingDir, ".scannerignore")
+    // --staged reads the configuration and .scannerignore at the repository root, where a hook runs,
+    // whichever subdirectory it was started from, because the staged paths are relative to that root.
+    val repoTop = if (!args.staged) null else try {
+        GitIndex.topLevel(workingDir)
+    } catch (e: GitIndex.Failure) {
+        pathError(io, "--staged needs a Git working tree: ${e.message}")
+    }
+    val base = repoTop ?: workingDir
+    val config = loadConfig(args, io, base)
+    val ignoreFile = File(base, ".scannerignore")
     val ignore = try {
         var rules = IgnoreRules.NONE
         if (!args.noConfig && ignoreFile.isFile) rules = rules.plus(IgnoreRules.parse(ignoreFile.readLines(), ".scannerignore"))
@@ -95,7 +116,9 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
     val failOn = when {
         args.noFail -> "none"
         args.failOn != null -> args.failOn
-        else -> config.failOn ?: "all"
+        // A commit hook that blocks on a false positive gets removed: by default it blocks on the exact formats
+        // (high) and only reports the name + entropy guesses. The configuration or --fail-on can change that.
+        else -> config.failOn ?: if (args.staged) "high" else "all"
     }
     val maxMb = args.maxFileSizeMb ?: config.maxFileSizeMb ?: ScanOptions.DEFAULT_MAX_FILE_MB
     val maxFindings = args.maxFindings ?: config.maxFindings
@@ -114,15 +137,21 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
         return 0
     }
 
-    val machineReadable = args.format != "text" || args.outFile != null
+    // No banner in front of a commit hook's message either.
+    val machineReadable = args.format != "text" || args.outFile != null || args.staged
     if (!args.quiet && Banner.shouldShow(args.bannerFlag, args.noBannerFlag, io.isConsole, machineReadable)) {
         io.out.println(Banner.TEXT)
         io.out.println()
     }
 
+    val threshold = when (failOn) {
+        "none" -> null
+        "high" -> Severity.HIGH
+        else -> Severity.MEDIUM  // "medium" and "all": every finding counts
+    }
     val stats = ScanStats()
-    val hits = Scanner.scanAll(roots, options, stats)
-    val label = args.paths.joinToString(", ") { it.path }
+    val hits = if (repoTop != null) scanStaged(repoTop, options, stats, io) else Scanner.scanAll(roots, options, stats)
+    val label = if (args.staged) "the staged files" else args.paths.joinToString(", ") { it.path }
     val view = View(
         reveal = args.reveal, maxFindings = maxFindings,
         stats = if (args.quiet && args.format == "text") null else stats,
@@ -131,7 +160,7 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
     val output = when (args.format) {
         "sarif" -> renderSarif(hits, "", view)
         "json" -> renderJson(hits, view)
-        else -> renderText(hits, label, view)
+        else -> if (args.staged) renderStaged(hits, threshold, args.lang ?: Lang.EN, view) else renderText(hits, label, view)
     }
 
     if (args.outFile != null) {
@@ -153,12 +182,80 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
         }
     }
 
-    val threshold = when (failOn) {
-        "none" -> null
-        "high" -> Severity.HIGH
-        else -> Severity.MEDIUM  // "medium" and "all": every finding counts
-    }
     return if (threshold != null && hits.any { it.severity >= threshold }) 1 else 0
+}
+
+/**
+ * Scans the staged content of every staged regular file. Unlike a folder scan, the file extension
+ * and the build and dependency folders don't matter: a file being committed is scanned (a `.env.local`
+ * or a `node_modules` file included), and the binary sniff still skips binary content.
+ */
+private fun scanStaged(top: File, options: ScanOptions, stats: ScanStats, io: Io): List<ScanHit> {
+    val started = System.nanoTime()
+    val hits = mutableListOf<ScanHit>()
+    try {
+        // IgnoreRules.matches checks every directory above the file too, as the folder walk would.
+        val toRead = GitIndex.staged(top).filter { s ->
+            if (options.ignore.matches(s.path, isDirectory = false)) { stats.excluded++; false } else true
+        }
+        GitIndex.readBlobs(top, toRead.map { it.blob }, options.maxFileBytes) { n, content, _ ->
+            val file = toRead[n]
+            if (content == null) stats.tooLarge += file.path
+            else hits += Scanner.scanBlob(content, file.path.substringAfterLast('/'), file.path, options, stats)
+        }
+    } catch (e: GitIndex.Failure) {
+        pathError(io, "--staged: ${e.message}")
+    }
+    stats.durationMs = (System.nanoTime() - started) / 1_000_000
+    return hits
+}
+
+/** `--install-hook` / `--uninstall-hook`, on the repository in [workingDir]. */
+private fun hook(args: Args, io: Io, workingDir: File): Int {
+    val flag = if (args.installHook) "--install-hook" else "--uninstall-hook"
+    val hooksDir = try {
+        GitIndex.topLevel(workingDir)
+        GitIndex.hooksDir(workingDir)
+    } catch (e: GitIndex.Failure) {
+        pathError(io, "$flag needs a Git working tree: ${e.message}")
+    }
+    if (args.uninstallHook) {
+        return when (val r = HookInstaller.uninstall(hooksDir)) {
+            is HookInstaller.Result.Removed -> { io.out.println("secret-scanner-cli: removed the pre-commit hook at ${consoleSafe(r.file.path)}"); 0 }
+            is HookInstaller.Result.NothingToRemove -> { io.out.println("secret-scanner-cli: no pre-commit hook at ${consoleSafe(r.file.path)}; nothing to remove"); 0 }
+            is HookInstaller.Result.Refused -> pathError(io, "--uninstall-hook left ${consoleSafe(r.file.path)} as it is: ${r.reason}")
+            is HookInstaller.Result.Installed -> error("unreachable")
+        }
+    }
+    val artifact = locateSelfArtifact()
+        ?: pathError(io, "--install-hook: this run is not from a jar or a native executable, so there is nothing for the hook to run")
+    val launcher = when (artifact.kind) {
+        SelfArtifact.Kind.JAR -> {
+            val bin = File(System.getProperty("java.home"), "bin")
+            val java = listOf("java.exe", "java").map { File(bin, it) }.firstOrNull { it.isFile }
+                ?: pathError(io, "--install-hook: no java executable in ${consoleSafe(bin.path)}")
+            listOf(java.absolutePath, "-jar", artifact.file.absolutePath)
+        }
+        SelfArtifact.Kind.NATIVE -> listOf(artifact.file.absolutePath)
+    }
+    // The hook pins this artifact's SHA-256: a jar or executable swapped behind the hook's back is refused (exit 2).
+    val command = launcher + listOf("--staged", "--expect-sha256", sha256Of(artifact.file)) +
+        (args.lang?.let { listOf("--lang", it.code) } ?: emptyList())
+    return when (val r = HookInstaller.install(hooksDir, command)) {
+        is HookInstaller.Result.Installed -> {
+            io.out.println("secret-scanner-cli: ${if (r.replaced) "updated" else "installed"} the pre-commit hook at ${consoleSafe(r.file.path)}")
+            io.out.println("secret-scanner-cli: every commit now scans what is staged and stops when it finds an exact credential format;")
+            io.out.println("secret-scanner-cli: --fail-on or failOn in .secret-scanner.json changes that. --uninstall-hook removes the hook.")
+            0
+        }
+        is HookInstaller.Result.Refused -> {
+            io.err.println("secret-scanner-cli: --install-hook left ${consoleSafe(r.file.path)} as it is: ${r.reason}.")
+            io.err.println("secret-scanner-cli: to run the scan from that hook, add this line to it:")
+            io.err.println("  " + consoleSafe(command.joinToString(" ") { HookInstaller.shellQuote(it) }))
+            throw CliExit(2)
+        }
+        else -> error("unreachable")
+    }
 }
 
 /**
@@ -258,7 +355,8 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
             "--explain", "--lang" ->
                 once(arg, value(++i, arg))
             "--exclude" -> excludes += value(++i, arg)
-            "--no-fail", "--banner", "--no-banner", "--follow-external-links", "--quiet", "--verbose", "--no-config", "--dry-run" -> {
+            "--no-fail", "--banner", "--no-banner", "--follow-external-links", "--quiet", "--verbose", "--no-config", "--dry-run",
+            "--staged", "--install-hook", "--uninstall-hook" -> {
                 if (!switches.add(arg)) usageError(io, "$arg was given twice")
             }
             "--version" -> { io.out.println("secret-scanner-cli $VERSION"); return null }
@@ -305,7 +403,20 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
         explain(io, rule, lang ?: Lang.EN)
         return null
     }
-    if (lang != null) usageError(io, "--lang applies only to --explain")
+    conflict("--install-hook", "--uninstall-hook")
+    for (flag in listOf("--install-hook", "--uninstall-hook").filter { it in switches }) {
+        // They act on the repository in the working directory; any other option would be ignored, so it is refused.
+        val allowed = if (flag == "--install-hook") setOf("--lang") else emptySet()
+        val extra = (single.keys - allowed) + (switches - setOf(flag, "--banner", "--no-banner"))
+        if (extra.isNotEmpty()) usageError(io, "$flag takes no other option${if (allowed.isEmpty()) "" else " than --lang"} (got ${extra.sorted().joinToString()})")
+        if (paths.isNotEmpty()) usageError(io, "$flag works on the repository you run it in and takes no path (got ${consoleSafe(paths.first().path)})")
+    }
+    val staged = "--staged" in switches
+    if (staged) {
+        if (paths.isNotEmpty()) usageError(io, "--staged scans what is staged in the current repository and takes no path (got ${consoleSafe(paths.first().path)})")
+        for (f in listOf("--dry-run", "--follow-external-links")) if (f in switches) usageError(io, "$f does not apply to --staged")
+    }
+    if (lang != null && !staged && "--install-hook" !in switches) usageError(io, "--lang applies only to --explain, --staged and --install-hook")
 
     val format = single["--format"] ?: "text"
     if (format !in FORMATS) usageError(io, "unknown --format '$format' (expected ${FORMATS.joinToString("|")})")
@@ -332,7 +443,8 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
         followExternalLinks = "--follow-external-links" in switches, quiet = "--quiet" in switches, verbose = "--verbose" in switches,
         configFile = single["--config"]?.let { File(it) }, noConfig = "--no-config" in switches, excludes = excludes,
         maxFileSizeMb = maxFileSize, maxFindings = maxFindings, reveal = reveal, dryRun = "--dry-run" in switches,
-        expectSha256 = expect,
+        expectSha256 = expect, staged = staged, installHook = "--install-hook" in switches,
+        uninstallHook = "--uninstall-hook" in switches, lang = lang,
     )
 }
 
@@ -474,9 +586,16 @@ private fun printHelp(stream: PrintStream) {
           --follow-external-links
                               Also scan through links (symlinks, junctions) that lead
                               outside the scanned folder; not followed by default
+          --staged            Scan what is staged for the next commit (the Git index,
+                              not the files on disk) and say what to do before
+                              committing; blocks on high findings unless --fail-on
+                              or failOn says otherwise
+          --install-hook      Install a Git pre-commit hook that runs --staged
+          --uninstall-hook    Remove that hook (never a hook it did not write)
           --explain <RULE>    Print what a rule finds, why it matters and how to fix it,
                               then exit (for example --explain AWS_ACCESS_KEY)
-          --lang <code>       Language of --explain: en (default) or es
+          --lang <code>       Language of --explain, --staged and the hook: en (default)
+                              or es
           --self-sha256       Print the SHA-256 of this jar or executable and exit
           --expect-sha256 <hex>
                               Refuse to scan (exit 2) unless this jar or executable
