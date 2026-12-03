@@ -38,6 +38,58 @@ cd secret-scanner-cli
 java -jar build/libs/secret-scanner-cli-0.3.2.jar --help
 ```
 
+### Native executables (preview, not signed)
+
+The [Native binaries](.github/workflows/native.yml) workflow builds the tool as a
+native executable for Linux (x64), macOS (Apple Silicon, arm64) and Windows (x64),
+so it runs without a JDK. Before an executable is kept, the workflow checks it
+against the jar it was built from: the same findings in text, JSON and SARIF, the
+same fingerprints, and its own SHA-256 self-check.
+
+For now they exist only as artifacts of that workflow's runs. Downloading one
+needs a GitHub account, artifacts expire, and none is attached to a release. The
+jar above is still the supported way to run the tool.
+
+**None of these executables is code-signed.** On macOS that has consequences:
+
+- The macOS executable is not signed with an Apple Developer ID and is not
+  notarized by Apple.
+- A file your browser downloads is marked as quarantined. The first time you run
+  a quarantined program that is not notarized, Gatekeeper blocks it, from Terminal
+  too, and says Apple could not verify it.
+- Since macOS 15 (Sequoia), Control-click and Open no longer get past that block.
+  To run it anyway, open System Settings, then Privacy & Security, and click
+  Open Anyway for the blocked program. macOS keeps that exception.
+- You can also remove the quarantine mark yourself with
+  `xattr -d com.apple.quarantine secret-scanner-cli-macos-arm64`. Either way, you
+  are deciding to trust the file without Apple's check, so verify it first.
+- It is built for Apple Silicon only. On an Intel Mac, use the jar.
+
+On Windows, an unsigned executable can trigger a SmartScreen warning. Linux has no
+such check.
+
+Artifacts don't keep file permissions, so on Linux and macOS make the file
+executable after you unzip it:
+
+```bash
+chmod +x secret-scanner-cli-macos-arm64
+```
+
+Then check its SHA-256 before you run it:
+
+```bash
+shasum -a 256 secret-scanner-cli-macos-arm64                    # macOS
+sha256sum secret-scanner-cli-linux-x64                          # Linux
+certutil -hashfile secret-scanner-cli-windows-x64.exe SHA256    # Windows
+```
+
+Compare the result with two sources. The `.sha256` file in the same artifact
+shows the download is intact; since it comes in the same zip, it can't show where
+the file came from. The "Record the SHA-256" step in the log of the workflow run
+that built it prints the same hash from GitHub's side, so a match there shows the
+file is the one that run built. Once the executable runs, `--self-sha256` prints
+the hash of the file itself.
+
 ## Usage
 
 ```text
