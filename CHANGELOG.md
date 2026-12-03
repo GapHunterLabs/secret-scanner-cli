@@ -8,6 +8,9 @@
   macOS (arm64) and Windows (x64), so it can run without a JDK. Each executable is checked against the jar it was
   built from: the same findings in text, JSON and SARIF, and the same fingerprints. For now the executables are
   kept as workflow artifacts; they are not attached to a release yet.
+- **`--explain <RULE>` says what to do about a finding.** For each of the 33 rules: what it finds, why it matters,
+  and the steps to fix it, with a link to the provider's own page on revoking or rotating that credential where
+  there is one (checked on 2026-12-03). `--lang es` prints it in Spanish. It reads no file and makes no network call.
 
 ### Fixed
 
