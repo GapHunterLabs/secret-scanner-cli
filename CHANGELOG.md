@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Native executables, built in CI.** A new workflow builds the tool with GraalVM Native Image on Linux (x64),
+  macOS (arm64) and Windows (x64), so it can run without a JDK. Each executable is checked against the jar it was
+  built from: the same findings in text, JSON and SARIF, and the same fingerprints. For now the executables are
+  kept as workflow artifacts; they are not attached to a release yet.
+
+### Fixed
+
+- **Self-verification works in a native executable.** `--self-sha256`, `--expect-sha256` and the `sha256` in the
+  JSON and SARIF reports hash the jar on a JVM and the executable itself in a native image. Neither mode falls back
+  to the other: on a JVM the process executable is `java`, and hashing it would let any jar pass a check pinned to
+  the JDK. When the tool cannot find its own file, both flags still stop with exit 2.
+
 ## 0.3.2
 
 ### Fixed

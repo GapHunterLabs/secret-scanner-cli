@@ -1,0 +1,96 @@
+name: Native binaries
+
+# Builds a native executable (no JDK needed to run it) on Linux, macOS and
+# Windows, and checks each one against the jar it was built from. Nothing is
+# published: the binaries are kept as workflow artifacts only.
+on:
+  push:
+    paths:
+      - 'src/main/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle/**'
+      - '.github/workflows/native.yml'
+      - '.github/scripts/native-smoke.sh'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'src/main/**'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - 'gradle/**'
+      - '.github/workflows/native.yml'
+      - '.github/scripts/native-smoke.sh'
+  workflow_dispatch:
+
+# Least privilege: this workflow only reads the repository.
+permissions:
+  contents: read
+
+jobs:
+  native:
+    name: native (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+          - os: macos-latest
+            target: macos-arm64
+          - os: windows-latest
+            target: windows-x64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+
+      - uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90  # v1.6.10
+        with:
+          java-version: '21'
+          distribution: 'graalvm-community'
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          cache: 'gradle'
+          native-image-job-reports: 'true'
+
+      - name: Build the jar
+        run: |
+          chmod +x ./gradlew
+          ./gradlew shadowJar --console=plain
+
+      - name: Build the native executable
+        run: |
+          JAR=$(ls build/libs/secret-scanner-cli-*.jar | head -n1)
+          mkdir -p dist
+          # -march=compatibility: runs on any CPU of the target architecture,
+          # not only on ones as recent as the build runner's.
+          native-image --no-fallback -march=compatibility -jar "$JAR" -o dist/secret-scanner-cli
+          EXE=dist/secret-scanner-cli
+          [ -f "$EXE.exe" ] && EXE="$EXE.exe"
+          OUT="dist/secret-scanner-cli-${{ matrix.target }}"
+          case "$EXE" in *.exe) OUT="$OUT.exe" ;; esac
+          mv "$EXE" "$OUT"
+          echo "JAR=$JAR" >> "$GITHUB_ENV"
+          echo "BIN=$OUT" >> "$GITHUB_ENV"
+          ls -l "$OUT"
+
+      - name: Check the executable against the jar
+        run: |
+          chmod +x .github/scripts/native-smoke.sh
+          .github/scripts/native-smoke.sh "$BIN" "$JAR"
+
+      - name: Record the SHA-256
+        run: |
+          cd dist
+          F=$(basename "$BIN")
+          if command -v sha256sum >/dev/null 2>&1; then sha256sum "$F"; else shasum -a 256 "$F"; fi > "$F.sha256"
+          cat "$F.sha256"
+
+      - name: Upload the executable
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: secret-scanner-cli-${{ matrix.target }}
+          path: dist/
+          if-no-files-found: error
