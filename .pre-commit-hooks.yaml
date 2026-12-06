@@ -1,0 +1,16 @@
+# Hook for the pre-commit framework (https://pre-commit.com). Needs Java 21 or newer.
+# It scans what is staged, the same as `--install-hook`, so pre-commit's `files`,
+# `exclude` and `types` do not narrow it: use .scannerignore or the configuration file.
+# verbose: pre-commit hides a passing hook's output, and a name + entropy guess that does
+# not block the commit has to be seen.
+- id: secret-scanner-cli
+  name: secret-scanner-cli
+  description: Stops a commit that stages a secret. Exact credential formats block the commit; name + entropy guesses are listed.
+  entry: secret-scanner-cli-pre-commit
+  language: python
+  pass_filenames: false
+  always_run: true
+  require_serial: true
+  verbose: true
+  stages: [pre-commit]
+  minimum_pre_commit_version: '3.2.0'

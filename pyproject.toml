@@ -1,0 +1,22 @@
+# Packaging for the pre-commit framework only (see .pre-commit-hooks.yaml). The tool
+# itself is built with Gradle; this installs the small launcher in pre-commit/.
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "secret-scanner-cli-pre-commit"
+dynamic = ["version"]
+description = "pre-commit launcher for secret-scanner-cli: runs the release jar on what is staged"
+requires-python = ">=3.9"
+license = { text = "Apache-2.0" }
+
+[project.scripts]
+secret-scanner-cli-pre-commit = "secret_scanner_pre_commit:main"
+
+[tool.setuptools]
+package-dir = { "" = "pre-commit" }
+py-modules = ["secret_scanner_pre_commit"]
+
+[tool.setuptools.dynamic]
+version = { attr = "secret_scanner_pre_commit.VERSION" }

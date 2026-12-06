@@ -1,6 +1,7 @@
 # Privacy Policy: secret-scanner-cli
 
 **Effective date:** 2026-09-06
+**Updated:** 2026-12-06 (the pre-commit framework hook's one download, below)
 
 secret-scanner-cli is a Gap Hunter Labs command-line tool. This policy
 is short because the tool's design makes it short: there is nothing to
@@ -31,6 +32,15 @@ job does its own network activity (checking out your repo, downloading
 the JDK, optionally uploading the SARIF report to GitHub Code Scanning
 if `upload-sarif: true`). That's GitHub Actions infrastructure and the
 `upload-sarif` step you opted into, not this tool phoning home.
+
+The hook for the pre-commit framework (`.pre-commit-hooks.yaml`) makes one
+network call: the first time it runs, it downloads the release jar of its
+version from this repository's GitHub Releases
+(`https://github.com/GapHunterLabs/secret-scanner-cli/releases/download/...`).
+The request sends nothing about you or your code; it is a plain download,
+and GitHub sees it as it sees any download. The jar is checked against its
+recorded SHA-256 and kept, so later commits make no network call. Setting
+`SECRET_SCANNER_CLI_JAR` to a jar you downloaded yourself skips that call.
 
 ## Third parties
 

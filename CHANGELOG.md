@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **A hook for the pre-commit framework.** Add `GapHunterLabs/secret-scanner-cli` with the hook id
+  `secret-scanner-cli` to `.pre-commit-config.yaml`. It runs the same `--staged` scan as `--install-hook`, with the
+  same messages and the same default (exact formats block, name + entropy guesses are listed and shown). pre-commit
+  installs a small Python launcher; it needs Java 21. The first run downloads the release jar of that version from
+  GitHub Releases, checks it against its recorded SHA-256 before every run, and keeps it, so later commits work
+  offline. `SECRET_SCANNER_CLI_JAR` names a local copy instead, held to the same SHA-256. The privacy policy
+  describes that one download.
+
 ## 0.4.2
 
 ### Fixed

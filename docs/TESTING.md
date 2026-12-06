@@ -23,6 +23,7 @@ it runs only when I ask for it.
 | `FormatsAndReadingTest` | The ten 0.3.0 formats at their shortest length and one character less, PEM and PGP headers, severity per rule, disabled rules, placeholders and empty URL parameters, a UTF-8 byte-order mark on line 1, UTF-16 with a mark in both byte orders, Latin-1 and Windows-1252 columns, a truncated UTF-8 file, exact columns for a format in the middle of a line, after an emoji or a tab, on a 200,000-character line and when the value appears earlier on the line, the size limit (below, at and above it, and 0), a NUL after the first 8 KB, empty files, and the test-or-example tag. |
 | `CliFeaturesTest` | JSON output, empty and clean folders in every format with no warnings, `--fail-on` at every level, the summary and `--quiet`, consolidated notices and `--verbose`, the configuration file (and every way it can be wrong), `.scannerignore` and `--exclude`, several paths and a file reached twice, clean SARIF paths with `./`, `\`, `..` and a single file, two roots outside the working directory, `--max-findings`, the mask and `--reveal`, `--dry-run`, self-verification, `--out` checks (reserved names, invalid characters, the write probe), SARIF metadata and fingerprints that survive a line move, console escaping, and static checks of `action.yml` and the CI workflow (no `${{ }}` inside a script, every third-party action pinned by SHA, least-privilege permissions, `::stop-commands::`). |
 | `NoiseAndDotenvTest` | A folder scan reads dotenv variants (`.env.local`, `.env.production`, `docker.env.prod`, `.env.bak`, `.envrc`), and only exact formats in templates (`.env.example`); names that only look like dotenv stay unread, and so do variants in skipped or excluded folders; a binary variant is skipped and listed; `--dry-run` lists them. The name + entropy guess skips code that reads a variable (`ENV['X']`, `os.environ["X"]`, `getenv("X")`, `process.env.X`), schema pointers and other references, and values spelled out in short words; near misses of each shape are still checked, password words are not markers, a part at 10 characters counts as spelled out and at 11 does not, and the structured shapes stop at 512 characters (1 MB values return without a stack overflow). |
+| `PreCommitHookTest` | The pre-commit framework hook stays in step with the build: the launcher's `VERSION` is the build version and its `JAR_SHA256` is the checksum recorded for that version (the release commit that adds the checksum updates the launcher too); the manifest runs the launcher's console script with `pass_filenames: false`, `always_run`, `require_serial` and `verbose`, passes no `args` or `--staged` of its own; the launcher downloads only over HTTPS from this repository's releases. |
 | `DemoFixtureTest` | End to end on the small demo project in `src/test/resources/demo-fixture`: exactly seven expected findings, in both formats, with no complete secret in the output. |
 
 ### Test secrets
@@ -33,6 +34,25 @@ at runtime from pieces (`Fake` in `TestSupport.kt`), and the demo fixture holds
 fake: the AWS key has the right shape but is made up (AWS's documented example key is a placeholder since 0.3.0), the Stripe key is the one in
 Stripe's public docs, the GitHub tokens fail their checksum, and the JWT has a
 fake signature.
+
+### The pre-commit launcher (Python)
+
+```bash
+python -m unittest discover -s pre-commit
+```
+
+`pre-commit/test_secret_scanner_pre_commit.py`, standard library only: a local jar with the pinned SHA-256 is used
+without network and one with another hash is refused without echoing its path; a missing file, a directory and a
+blank `SECRET_SCANNER_CLI_JAR`; the first run downloads and the next reuses the copy; a damaged copy is fetched
+again; a download that does not match is refused and removed; the size limit at, and one byte over, its value; a
+network error names the offline way and leaves no file; `java -version` in every format (`21.0.11`, `1.8.0_392`,
+`17`, `25-ea`, none); Java 21 accepted and 20 refused; no Java, an unreadable version, `JAVA_HOME` before `PATH`;
+the command line, the hook's args and the exit code; a jar that does not match is never run.
+
+`.github/scripts/pre-commit-e2e.sh` runs the hook through pre-commit itself, with `pre-commit install` and real
+`git commit`s: a clean commit, a key in `.env.local` (refused, never printed in full), a guess alone (listed, not
+blocking), `args` (`--fail-on medium`, `--lang es`), a wrong `SECRET_SCANNER_CLI_JAR`, and a later commit with a dead
+proxy (the kept jar, no network). CI runs both on every build.
 
 ## Stress suite (on demand)
 
