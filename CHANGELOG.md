@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A folder scan reads dotenv files whatever they end in.** `.env.local`, `.env.production`, `docker.env.prod`,
+  `.env.bak` and `.envrc` were never opened: a folder scan picked files by extension, and theirs is `local`,
+  `production`... Only `--staged` and a file named on the command line read them. In templates such as
+  `.env.example` only exact formats are reported, as before for other templates.
+- **Fewer false name + entropy findings.** It no longer reports code that reads a variable (`ENV['TOKEN']`,
+  `os.environ["SECRET"]`, `getenv("KEY")`, `process.env.API_KEY`), OpenAPI and JSON Schema pointers
+  (`#/components/schemas/Token`), `${{ secrets.X }}`, `$$VAR`, `{name}` parameters, an identifier passed with a
+  trailing comma, or a made-up value spelled out in short words (`room-token-123`, `my_api_key_12345`). On two
+  public repositories the name + entropy findings went from 39 to 10 and from 184 to 52; the exact-format findings
+  stayed the same (15 and 5).
+- **`my_` placeholders** such as `my_api_key_12345` are no longer reported (a known gap since 0.1.0).
+
+### Known gaps
+
+- Password words do not mark a made-up value: `Summer-Password-2024` is still reported, because a person can choose
+  it. A value with a part longer than 10 characters (`sk-test-supersecret-12345`) is still reported too.
+- Test values that look generated (`sk-1234567890abcdef`, AWS's documented example secret key) are still reported;
+  in test and example paths they carry the `test-or-example` tag.
+
 ## 0.4.1
 
 ### Added

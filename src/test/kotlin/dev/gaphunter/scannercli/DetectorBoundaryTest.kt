@@ -181,9 +181,12 @@ class DetectorBoundaryTest {
     }
 
     @Test
-    fun knownGapPlaceholderWithMyPrefixIsStillFlagged() {
-        // Documented gap, pinned so a fix shows up as a deliberate test change: `my_` is not a placeholder prefix.
-        assertEquals("GENERIC_HIGH_ENTROPY", kind("my_api_key_12345", "api_key"))
+    fun placeholderWithMyPrefixIsIgnoredSince042() {
+        // Was a pinned gap up to 0.4.1. Closed by the spelled-out rule: short parts with a marker word.
+        assertNull(kind("my_api_key_12345", "api_key"))
+        assertNull(kind("my_iterable_api_key", "api_key"))
+        // `my_` is no free pass: a long generated part after it is still reported.
+        assertEquals("GENERIC_HIGH_ENTROPY", kind("my_key_Xk9mQ2pL8vRnZ4wT7Ba3", "api_key"))
     }
 
     // ---- masked values ----
