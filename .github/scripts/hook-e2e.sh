@@ -36,6 +36,18 @@ G commit -q -m "add key" > c1.out 2>&1 && bad "a commit with a key went through"
 grep -q "this commit was stopped" c1.out && ok "the message says the commit was stopped" || { bad "no 'stopped' message"; cat c1.out; }
 grep -q "$AWS" c1.out && bad "the key was printed in full" || ok "the key is never printed in full"
 [ "$(git rev-list --count HEAD)" = 1 ] && ok "no commit was made" || bad "a commit was made"
+# The --explain hint names a command that runs this same tool: run it as printed.
+hint=$(sed -n 's/.*(https[^)]*)\. \(.*\) --explain AWS_ACCESS_KEY lists every step\.$/\1/p' c1.out | head -n1)
+if [ "$hint" != "secret-scanner-cli" ] && case "$hint" in *secret-scanner-cli*) true ;; *) false ;; esac; then
+  ok "the --explain hint names this tool ($hint)"
+  if eval "$hint --explain AWS_ACCESS_KEY" > explain.out 2>&1 && head -n1 explain.out | grep -q "^AWS_ACCESS_KEY (high)"; then
+    ok "and that command runs --explain"
+  else
+    bad "the hinted command does not run"; cat explain.out
+  fi
+else
+  bad "no runnable --explain hint (got '$hint')"; grep -- "--explain" c1.out
+fi
 G reset -q .env && rm .env
 
 # 2. `git commit -a` builds a temporary index (GIT_INDEX_FILE); the hook must scan that one.
