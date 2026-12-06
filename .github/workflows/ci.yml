@@ -36,6 +36,20 @@ jobs:
           JAR=$(ls build/libs/secret-scanner-cli-*.jar | head -n1)
           chmod +x .github/scripts/hook-e2e.sh
           .github/scripts/hook-e2e.sh "java -jar $PWD/$JAR" "$RUNNER_TEMP/hook-e2e"
+      - name: Test the pre-commit launcher
+        run: python3 -m unittest discover -s pre-commit -v
+      - name: Check the pre-commit framework hook end to end
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pre-commit-venv"
+          "$RUNNER_TEMP/pre-commit-venv/bin/pip" install --quiet pre-commit==4.7.0
+          URL=$(python3 -c "import sys; sys.path.insert(0, 'pre-commit'); import secret_scanner_pre_commit as l; print(l.JAR_URL)")
+          # The hook downloads the release jar of the launcher's version. On a release PR that
+          # release does not exist yet: this build is that jar, held to the same pinned SHA-256.
+          if ! curl -sfIL -o /dev/null "$URL"; then
+            export SECRET_SCANNER_CLI_JAR="$PWD/$(ls build/libs/secret-scanner-cli-*.jar | head -n1)"
+          fi
+          chmod +x .github/scripts/pre-commit-e2e.sh
+          PRE_COMMIT="$RUNNER_TEMP/pre-commit-venv/bin/pre-commit" .github/scripts/pre-commit-e2e.sh . "$RUNNER_TEMP/pre-commit-e2e"
       - name: Upload build artifacts
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

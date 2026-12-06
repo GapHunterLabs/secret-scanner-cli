@@ -27,7 +27,8 @@ tasks.test {
     maxHeapSize = "512m"
     // Some tests read these files; declared as inputs so a change to them reruns the tests instead of
     // leaving an up-to-date result from before the change.
-    inputs.files("action.yml", "README.md", "CHANGELOG.md")
+    inputs.files("action.yml", "README.md", "CHANGELOG.md", ".pre-commit-hooks.yaml", "pyproject.toml")
+    inputs.dir("pre-commit")
     inputs.dir(".github")
     inputs.dir("checksums")
 }

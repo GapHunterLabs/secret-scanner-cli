@@ -274,6 +274,37 @@ How the hook behaves:
 `--staged` also runs on its own (`--format json` or `sarif` for scripts),
 without the hook.
 
+### With the pre-commit framework
+
+If the repository already uses [pre-commit](https://pre-commit.com) (from
+v0.4.3), add this to `.pre-commit-config.yaml` instead of `--install-hook`:
+
+```yaml
+repos:
+  - repo: https://github.com/GapHunterLabs/secret-scanner-cli
+    rev: v0.4.3
+    hooks:
+      - id: secret-scanner-cli
+        # args: ['--fail-on', 'medium', '--lang', 'es']
+```
+
+It runs the same `--staged` scan, with the same messages and the same default:
+exact formats block the commit, name + entropy guesses are listed.
+
+- **It needs Java 21 or newer** on `PATH` or in `JAVA_HOME`. pre-commit itself
+  installs only a small Python launcher.
+- **The first run downloads the release jar** of that version from this
+  repository's GitHub Releases. Before every run, the launcher checks the jar
+  against the SHA-256 recorded for that release, so a different jar is never
+  run. It keeps the jar inside pre-commit's own environment for the hook, so
+  later commits work offline. `pre-commit clean` removes it.
+- **Offline or behind a mirror:** download the jar yourself and set
+  `SECRET_SCANNER_CLI_JAR` to its path. It is held to the same SHA-256.
+- **pre-commit's `files`, `exclude` and `types` do not narrow it**, since it
+  scans everything staged. Use `.scannerignore` or the configuration file.
+- `args` go to the tool after `--staged`: `--fail-on`, `--lang`, `--config`,
+  `--exclude`, `--format`.
+
 ### How files are read
 
 - Only files with a source or configuration extension are read; build output,

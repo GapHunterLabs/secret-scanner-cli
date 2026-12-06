@@ -4,3 +4,4 @@ bin/
 .kotlin/
 *.iml
 .idea/
+__pycache__/
