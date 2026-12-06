@@ -4,7 +4,7 @@
 #
 # Usage: hook-e2e.sh <command that runs the tool, one string> <empty work dir>
 #   hook-e2e.sh "$PWD/dist/secret-scanner-cli-linux-x64" /tmp/hook-e2e
-#   hook-e2e.sh "java -jar $PWD/build/libs/secret-scanner-cli-0.4.2.jar" /tmp/hook-e2e
+#   hook-e2e.sh "java -jar $PWD/build/libs/secret-scanner-cli-0.4.3.jar" /tmp/hook-e2e
 set -u
 TOOL=$1
 WORK=$2

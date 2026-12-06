@@ -6,7 +6,7 @@ import java.nio.file.Files
 import java.security.MessageDigest
 import kotlin.system.exitProcess
 
-internal const val VERSION = "0.4.2"
+internal const val VERSION = "0.4.3"
 
 private val FORMATS = listOf("text", "sarif", "json")
 

@@ -25,8 +25,8 @@ import tempfile
 import urllib.error
 import urllib.request
 
-VERSION = "0.4.2"
-JAR_SHA256 = "468cef23ec353534681b9e1c02f95203e3b0d494a0b34da34ff5642e5fe411d4"
+VERSION = "0.4.3"
+JAR_SHA256 = "2520f5619363af23f9d6dfea7e27b984e52e5c5ca2ef3c9658706c67b762ba05"
 
 JAR_NAME = "secret-scanner-cli-%s.jar" % VERSION
 JAR_URL = "https://github.com/GapHunterLabs/secret-scanner-cli/releases/download/v%s/%s" % (VERSION, JAR_NAME)
