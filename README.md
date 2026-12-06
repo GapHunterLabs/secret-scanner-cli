@@ -12,9 +12,13 @@ The name + entropy check is the strict one: the key's last word has to
 be the credential noun (`api_token`, `DB_PASSWORD`; not `token_url` or
 `secretName`), whatever the naming convention, and with environment or
 numbering suffixes removed first (`API_KEY_1`, `DB_PASSWORD_PROD`,
-`apiKeyV2`). References (`${VAR}`, `%VAR%`, `{{ secrets.X }}`), paths,
-URLs without credentials, sentences, slugs and placeholders are not
-reported. In template and generated files (`*.example`, `*.sample`,
+`apiKeyV2`). References (`${VAR}`, `%VAR%`, `{{ secrets.X }}`,
+`#/components/schemas/Token`), code that reads a variable (`ENV['TOKEN']`,
+`os.getenv("TOKEN")`, `process.env.TOKEN`), paths, URLs without
+credentials, sentences, slugs and placeholders are not reported, nor are
+made-up values spelled out in short words (`room-token-123`). Password
+words don't count for that last rule: `Summer-Password-2024` is still
+reported, since a person can choose it. In template and generated files (`*.example`, `*.sample`,
 lockfiles) only the exact formats are checked. On four of my own
 repositories it cut the name + entropy findings from 75 to 0, 3 to 1,
 and 227 to 147 (the rest are cryptography test vectors in a vendored Go
@@ -273,7 +277,9 @@ without the hook.
 ### How files are read
 
 - Only files with a source or configuration extension are read; build output,
-  dependency folders and VCS metadata are skipped.
+  dependency folders and VCS metadata are skipped. Dotenv files are read
+  whatever they end in (`.env.local`, `.env.production`, `docker.env.prod`,
+  `.envrc`); in templates such as `.env.example` only exact formats count.
 - A file larger than `--max-file-size` (25 MB by default) is skipped and listed.
 - A NUL byte in the first 8 KB means binary content behind a text extension: the
   file is skipped and listed (the same rule git uses).

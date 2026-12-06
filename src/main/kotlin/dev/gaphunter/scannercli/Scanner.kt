@@ -79,6 +79,19 @@ object Scanner {
         "cfg", "conf", "gradle",
     )
 
+    /**
+     * True for a file a folder scan reads: a source or configuration extension, or a dotenv file whose name ends in
+     * another word. `.env.local`, `.env.production`, `docker.env.prod` and `.env.bak` are where secrets live, and
+     * up to 0.4.1 a folder scan never opened them because their extension is `local`, `production`... (only
+     * `--staged` and a file named on the command line read them). `.envrc` (direnv) holds shell exports.
+     * Template variants (`.env.example`, `.env.sample`) are read too; [CredentialHeuristic.isTemplateOrGeneratedFile]
+     * keeps the name + entropy guess off there, so only exact formats are reported in them.
+     */
+    internal fun isScannableName(fileName: String): Boolean {
+        val name = fileName.lowercase()
+        return name.substringAfterLast('.', "") in SCAN_EXTENSIONS || ".env." in name || name == ".envrc"
+    }
+
     // Coarse assignment-line heuristic: `key = "value"` / `key: "value"` /
     // `"key": "value"`. Group 1 = key, group 2 = the quote character actually used,
     // group 3 = value. The key is capped at 128 characters and matched possessively,
@@ -124,7 +137,7 @@ object Scanner {
 
     internal fun allowsUnquotedValues(fileName: String): Boolean {
         val name = fileName.lowercase()
-        return name.substringAfterLast('.', "") in UNQUOTED_VALUE_FILES || ".env." in name
+        return name.substringAfterLast('.', "") in UNQUOTED_VALUE_FILES || ".env." in name || name == ".envrc"
     }
 
     /**
@@ -218,7 +231,7 @@ object Scanner {
                 }
                 visited.add(realPathOf(dir))
             }
-            .filter { it.isFile && it.extension.lowercase() in SCAN_EXTENSIONS }
+            .filter { it.isFile && isScannableName(it.name) }
             .forEach { file ->
                 val display = prefix + relative(file)
                 when {

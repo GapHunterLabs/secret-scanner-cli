@@ -12,7 +12,10 @@ package dev.gaphunter.scannercli
  *    (`api_token`, `client_secret`, `DB_PASSWORD` yes; `token_url`,
  *    `secretName`, `passwordPolicy` no, those are settings ABOUT a secret);
  *  - the value is not a reference to something defined elsewhere
- *    (`${VAR}`, `$VAR`, `%VAR%`, `{{ var }}`, `<placeholder>`, `env:VAR`);
+ *    (`${VAR}`, `$VAR`, `%VAR%`, `{{ var }}`, `<placeholder>`, `env:VAR`,
+ *    `#/components/...`), nor code that reads a variable (`ENV['X']`,
+ *    `os.getenv("X")`, `process.env.X`);
+ *  - it is not a made-up value spelled out in short words (`room-token-123`);
  *  - it is one token, not a sentence, a path or a URL without credentials,
  *    and not a slug like `authorization-code-grant`;
  *  - it mixes at least two character classes and passes the length and
@@ -20,7 +23,63 @@ package dev.gaphunter.scannercli
  */
 object CredentialHeuristic {
 
-    private val REFERENCE = Regex("""^\s*(\$\{[^}]*}|\$[A-Za-z_][A-Za-z0-9_]*|%[^%]+%|\{\{.*}}|<[^>]*>|env:[A-Za-z_]\w*)\s*$""")
+    /**
+     * A value that names something defined elsewhere. Since 0.4.2 also: GitHub's `${{ secrets.X }}`, a `$$VAR`
+     * escaped for Compose or Make, a `{name}` path or template parameter, and an OpenAPI/JSON Schema pointer
+     * (`#/components/schemas/Token`), which made the false positives in OpenAPI files.
+     */
+    private val REFERENCE = Regex(
+        """^\s*(\$\{\{.*}}|\$\{[^}]*}|\$\$?[A-Za-z_][A-Za-z0-9_]*|%[^%]+%|\{\{.*}}|\{[A-Za-z_][\w.-]*}|<[^>]*>|env:[A-Za-z_]\w*)\s*$"""
+    )
+
+    /**
+     * The two shapes below repeat a group, and Java runs a repeated group recursively (one stack frame per
+     * repetition): a 1 MB `a.a.a...` value overflowed the stack (found by the stress suite). A real pointer or
+     * variable read is short, so they are tried only up to this length.
+     */
+    internal const val MAX_STRUCTURED_REFERENCE = 512
+
+    private val SCHEMA_POINTER = Regex("""^\s*#/[\w.~%$-]+(?:/[\w.~%$-]+)*\s*$""")
+
+    /**
+     * Code that reads a variable, as configuration files embed it (a `run:` script in a workflow, a code sample in
+     * an OpenAPI description): `ENV['API_TOKEN']`, `os.environ["SECRET"]`, `os.getenv("KEY", None)`,
+     * `System.getenv("TOKEN")`, `std::env::var("TOKEN")`, `process.env.API_KEY`. The name read is always quoted and
+     * is a plain identifier, so a real secret that happens to hold a bracket or a parenthesis does not match.
+     * On two public repositories this shape made 127 of 223 name + entropy findings.
+     */
+    private val VARIABLE_READ = Regex(
+        """^[A-Za-z_]\w*(?:(?:\.|::)[A-Za-z_]\w*)*\s*(?:\[\s*(['"])[A-Za-z_][\w.-]*\1\s*]|\(\s*(['"])[A-Za-z_][\w.-]*\2\s*(?:,[^)]*)?\))[,;]?$"""
+    )
+    private val ENV_MEMBER = Regex("""^(?:process\.env|import\.meta\.env|Deno\.env)\.[A-Za-z_]\w*[,;]?$""")
+
+    fun isVariableRead(value: String): Boolean =
+        value.length <= MAX_STRUCTURED_REFERENCE && (VARIABLE_READ.matches(value) || ENV_MEMBER.matches(value))
+
+    /**
+     * Words that a made-up value spells out (`room-token-123`, `discord-v1-bot-token`, `MTIzNDU2.fake.hmac`,
+     * `sk-my-secret-api-key-12345`). Password words are left out on purpose: a password a person chose can read
+     * `Summer-Password-2024` and still be the real one.
+     */
+    private val SPELLED_OUT_WORDS = setOf(
+        "token", "secret", "key", "apikey", "credential", "credentials",
+        "test", "fake", "dummy", "example", "sample", "mock", "placeholder", "redacted", "leaked", "changeme",
+    )
+
+    /** Longest part, between `-`, `_` or `.`, that a spelled-out value may have. A generated part is longer. */
+    internal const val SPELLED_OUT_MAX_PART = 10
+
+    /**
+     * True for a value made only of short alphanumeric parts, one of them a word from [SPELLED_OUT_WORDS]: a value
+     * someone typed to stand for a secret in a test or a sample. A generated token has a long random part
+     * (`secret_` + 43 characters for Notion, `sk_test_` + 24 for Stripe), so it is still reported.
+     */
+    internal fun isSpelledOut(value: String): Boolean {
+        val parts = value.split('-', '_', '.')
+        if (parts.size < 2) return false
+        if (parts.any { it.isEmpty() || it.length > SPELLED_OUT_MAX_PART || !it.all { c -> c.isLetterOrDigit() && c.code < 128 } }) return false
+        return parts.any { it.lowercase() in SPELLED_OUT_WORDS }
+    }
 
     private val AUTH_SCHEME_PREFIX = Regex("""^(Bearer|Basic|Token)\s+""", RegexOption.IGNORE_CASE)
 
@@ -71,7 +130,8 @@ object CredentialHeuristic {
         return TEMPLATE_MARKERS.any { name.endsWith(it) || name.contains("$it.") }
     }
 
-    fun isReference(value: String): Boolean = REFERENCE.matches(value)
+    fun isReference(value: String): Boolean =
+        REFERENCE.matches(value) || (value.length <= MAX_STRUCTURED_REFERENCE && SCHEMA_POINTER.matches(value))
 
     /**
      * True for a key that names a credential: its last word, once environment and
@@ -108,7 +168,9 @@ object CredentialHeuristic {
         if (value.any { it.isWhitespace() }) return false
         if (value.startsWith("/") || value.startsWith("./") || value.startsWith("~") || value.contains('\\')) return false
         if (value.contains("://") && !USERINFO_IN_URL.containsMatchIn(value)) return false
-        if (isSlug(value)) return false
+        // A trailing `,` or `;` ends an argument or a statement: `client_secret=consumer_secret,` passes a variable.
+        if (isSlug(value) || isSlug(value.trimEnd(',', ';'))) return false
+        if (isVariableRead(value) || isSpelledOut(value)) return false
         val classes = listOf(
             value.any { it.isLowerCase() }, value.any { it.isUpperCase() },
             value.any { it.isDigit() }, value.any { !it.isLetterOrDigit() },
