@@ -239,14 +239,18 @@ AWS_ACCESS_KEY: An AWS access key ID, usually stored next to its secret access k
   It is not in Git history yet: the commit was stopped before it was made. To fix it:
     1. Take the value out of the file and load it from an environment variable or a secret manager. Keep files such as .env out of Git with .gitignore.
     2. Stage the fixed file again (git add -- .env) and commit.
-    3. If this value was ever committed, pushed or shared before, it is already exposed: revoke or rotate it (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html). secret-scanner-cli --explain AWS_ACCESS_KEY lists every step.
+    3. If this value was ever committed, pushed or shared before, it is already exposed: revoke or rotate it (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html). java -jar /path/to/secret-scanner-cli-0.4.3.jar --explain AWS_ACCESS_KEY lists every step.
 
 Not a secret? Make it look like a placeholder (REPLACE_ME, ${API_KEY}) or add its path to .scannerignore.
 ```
 
 The message is written for whoever makes the commit, a person or a coding
 agent: each step is a concrete action. `--install-hook --lang es` writes it in
-Spanish.
+Spanish. The `--explain` step names the command that runs this same tool, so
+it can be copied as it is: `java -jar` and the jar's path, or the native
+executable's path. That includes the jar the pre-commit framework hook keeps
+in its own cache. The message shows that local path; the tool never sends it
+anywhere.
 
 How the hook behaves:
 

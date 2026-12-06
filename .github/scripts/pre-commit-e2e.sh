@@ -58,6 +58,23 @@ grep -q "AWS_ACCESS_KEY" c2.out && ok "the rule is named" || { bad "no rule in t
 grep -q "this commit was stopped" c2.out && ok "the message says the commit was stopped" || { bad "no 'stopped' message"; cat c2.out; }
 grep -q "$AWS" c2.out && bad "the key was printed in full" || ok "the key is never printed in full"
 [ "$(git rev-list --count HEAD)" = "$before" ] && ok "no commit was made" || bad "a commit was made"
+# The --explain hint names a command that runs this same tool: run it as printed.
+hint=$(sed -n 's/.*(https[^)]*)\. \(.*\) --explain AWS_ACCESS_KEY lists every step\.$/\1/p' c2.out | head -n1)
+# The launcher runs the release jar of its VERSION; up to 0.4.3 that jar printed the generic name.
+pinned=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' "$HOOK_REPO/pre-commit/secret_scanner_pre_commit.py")
+newest=$(printf '%s\n' 0.4.3 "$pinned" | sort -V | tail -n1)
+if [ -z "${SECRET_SCANNER_CLI_JAR:-}" ] && [ -n "$pinned" ] && [ "$newest" = 0.4.3 ]; then
+  echo "pre-commit-e2e: skip: the --explain hint (the launcher pins $pinned, whose jar predates it)"
+elif [ "$hint" != "secret-scanner-cli" ] && case "$hint" in *secret-scanner-cli*) true ;; *) false ;; esac; then
+  ok "the --explain hint names this tool ($hint)"
+  if eval "$hint --explain AWS_ACCESS_KEY" > explain.out 2>&1 && head -n1 explain.out | grep -q "^AWS_ACCESS_KEY (high)"; then
+    ok "and that command runs --explain"
+  else
+    bad "the hinted command does not run"; cat explain.out
+  fi
+else
+  bad "no runnable --explain hint (got '$hint')"; grep -- "--explain" c2.out
+fi
 G reset -q .env.local && rm .env.local
 
 # 3. A name + entropy guess alone is listed and does not block (the default fail level is high).

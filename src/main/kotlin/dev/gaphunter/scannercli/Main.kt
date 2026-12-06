@@ -160,7 +160,7 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
     val output = when (args.format) {
         "sarif" -> renderSarif(hits, "", view)
         "json" -> renderJson(hits, view)
-        else -> if (args.staged) renderStaged(hits, threshold, args.lang ?: Lang.EN, view) else renderText(hits, label, view)
+        else -> if (args.staged) renderStaged(hits, threshold, args.lang ?: Lang.EN, view, explainCommand()) else renderText(hits, label, view)
     }
 
     if (args.outFile != null) {

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **The commit message's `--explain` step names a command that runs.** It said `secret-scanner-cli --explain
+  <RULE>`, a command that exists only if the tool is on `PATH` under that name. A jar run with `java -jar` or the
+  pre-commit framework hook, whose jar lives in pre-commit's cache, had no such command. The step now names the
+  command that runs this same tool: `java -jar` and the jar's path (with this JVM's full path when the `java` on
+  `PATH` is another one), or the native executable's path. On Windows the path is written with `/`, which Git
+  Bash and Java both read, and a path with a space or another character a shell reads is quoted.
+
 ## 0.4.3
 
 ### Added
