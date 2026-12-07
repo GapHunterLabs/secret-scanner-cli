@@ -41,14 +41,32 @@ private class CliExit(val code: Int) : RuntimeException(null, null, false, false
 /** Where a run writes, and whether a real console is attached (`System.console() != null`). */
 private class Io(val out: PrintStream, val err: PrintStream, val isConsole: Boolean)
 
+/**
+ * True when the console this process writes to decodes UTF-8 although the JVM would convert to another code page:
+ * on Windows, when Git for Windows started this process (a hook, an alias), which `GIT_EXEC_PATH` shows: git.exe
+ * sets it for every process it starts. git.exe switches the console's output code page to UTF-8 (65001) and leaves
+ * the input code page as it was (850 or 1252 on a Spanish or Western Windows), and the JVM picks the console
+ * encoding from the input code page. So a hook's "Todavía no está" reached a cmd or PowerShell window as
+ * "Todava no est": the console dropped every accented letter. Java 21 has no supported way to read the output
+ * code page itself. Git Bash on its own does not switch it, and keeps `GIT_EXEC_PATH` as an unexported shell
+ * variable, so a tool run from Git Bash keeps the JVM's conversion.
+ *
+ * Known gap: a `GIT_EXEC_PATH` someone exports by hand, outside Git, gives UTF-8 too.
+ */
+internal fun consoleIsUtf8(
+    windows: Boolean = System.getProperty("os.name").lowercase().startsWith("windows"),
+    gitExecPath: String? = System.getenv("GIT_EXEC_PATH"),
+): Boolean = windows && !gitExecPath.isNullOrBlank()
+
 fun main(rawArgs: Array<String>) {
     val console = System.console() != null
     // Not a console (a pipe, a file, Git relaying a hook's output): always UTF-8. The JVM would otherwise use the
     // platform encoding, Windows-1252 on many Windows machines, which turned "tú" into an invalid byte in Git's
     // UTF-8 terminal and made a JSON or SARIF report with a non-ASCII path invalid. A real console keeps the
-    // JVM's own conversion to the console's code page.
-    val out = if (console) System.out else PrintStream(java.io.BufferedOutputStream(java.io.FileOutputStream(java.io.FileDescriptor.out), 1 shl 16), false, "UTF-8")
-    val err = if (console) System.err else PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.err), true, "UTF-8")
+    // JVM's own conversion to the console's code page, except under Git for Windows' shell (see consoleIsUtf8).
+    val utf8 = !console || consoleIsUtf8()
+    val out = if (!utf8) System.out else PrintStream(java.io.BufferedOutputStream(java.io.FileOutputStream(java.io.FileDescriptor.out), 1 shl 16), false, "UTF-8")
+    val err = if (!utf8) System.err else PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.err), true, "UTF-8")
     val code = cliMain(rawArgs, out, err, console)
     out.flush()
     err.flush()

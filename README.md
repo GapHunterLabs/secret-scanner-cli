@@ -252,6 +252,12 @@ executable's path. That includes the jar the pre-commit framework hook keeps
 in its own cache. The message shows that local path; the tool never sends it
 anywhere.
 
+On Windows the accents show in cmd, PowerShell and Git Bash consoles, whatever
+their code page. To keep the output of any run in a PowerShell variable, set
+`[Console]::OutputEncoding = [Text.Encoding]::UTF8` first: output that goes to
+a pipe is always UTF-8 (JSON and SARIF need it), and PowerShell reads a pipe
+in the console's code page.
+
 How the hook behaves:
 
 - **It scans the staged content, not the files on disk.** With a file partly
