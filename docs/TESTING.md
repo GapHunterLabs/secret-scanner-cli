@@ -109,6 +109,21 @@ out-of-memory error, not a small slowdown.
 - **The shadow jar.** `./gradlew shadowJar` and then
   `java -jar build/libs/secret-scanner-cli-0.4.4.jar <dir>` on a filled copy of
   the demo fixture, in both formats.
+- **Build attestations.** The attest steps run only outside pull requests, so I
+  check them on real runs. Before merging a change to them, I run "Native
+  binaries" on the branch with `workflow_dispatch`; after the merge, I take the
+  jar from the CI run on `main` and the executables from the "Native binaries"
+  run on `main`. On each file, `gh attestation verify` has to pass with `--repo`
+  and the `--source-ref` it was built from, and fail with:
+  - another `--source-ref`;
+  - another `--signer-workflow` (`ci.yml` signs the jar, `native.yml` the
+    executables);
+  - a copy with one byte changed;
+  - another repository.
+
+  On the pull request's own runs, I check that the attest steps were skipped.
+  Before a release, I verify each file I attach with
+  `--source-ref refs/heads/main`.
 - **Mutation check.** For each fix in 0.3.0 (suffixes, the byte-order mark,
   redaction placeholders, the AWS example key, console escaping, the column of a
   format, Windows reserved names, the line-free fingerprint, consolidated notices,

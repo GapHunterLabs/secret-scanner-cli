@@ -138,8 +138,8 @@ executable runs, `--self-sha256` prints the hash of the file itself.
 
 ### Check where a release file came from
 
-Release files built after 0.4.4, the jar and each executable, come with a
-signed build attestation. The workflow run that built the file signs, through
+The jar and each executable built on `main` come with a signed build
+attestation. The workflow run that built the file signs, through
 [Sigstore](https://www.sigstore.dev/), a record of its SHA-256, this repository,
 the commit and the workflow. It signs only after every check in that run has
 passed. The [GitHub CLI](https://cli.github.com/) checks it:
@@ -153,8 +153,13 @@ The command is the same for the jar or any other executable. A file changed
 after the build, or built from a branch other than `main` or in another
 repository, fails the check. Once a file passes, pin its SHA-256 with
 `--expect-sha256` (the hook that `--install-hook` writes already does).
-Releases up to 0.4.4 have only the SHA-256 checks above. An attestation is not
-code signing: macOS and Windows still treat the executables as described above.
+I added attestations after 0.4.4 shipped, so older release files have only the
+SHA-256 checks above, with one exception: the 0.4.4 jar passes. The build is
+reproducible, and the first build on `main` with attestations used the same
+source as 0.4.4, so it produced the same bytes. That attestation names the later
+commit (`2502a4b`), not the `v0.4.4` tag. The 0.4.4 executables, and every file of
+earlier releases, have no attestation. An attestation is not code signing: macOS
+and Windows still treat the executables as described above.
 
 ## Usage
 
