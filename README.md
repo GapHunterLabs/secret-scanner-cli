@@ -64,6 +64,7 @@ secret ([Stop a secret before it is committed](#stop-a-secret-before-it-is-commi
 - [Output formats](#output-formats)
 - [What it detects](#what-it-detects), and [what to do about a finding](#what-to-do-about-a-finding)
 - [Stop a secret before it is committed](#stop-a-secret-before-it-is-committed), also [with the pre-commit framework](#with-the-pre-commit-framework)
+- [Stop a secret before a coding agent writes it](#stop-a-secret-before-a-coding-agent-writes-it)
 - [Configuration and exclusions](#configuration-and-exclusions), and [reducing false positives](#reducing-false-positives-without-losing-coverage)
 - [GitHub Action](#github-action)
 - [Links that leave the scanned folder](#links-that-leave-the-scanned-folder)
@@ -394,6 +395,82 @@ exact formats block the commit, name + entropy guesses are listed.
   per byte, as those editors show them.
 - Line and column numbers are exact for exact formats anywhere on a line; a column
   counts UTF-16 code units, so a tab counts as one.
+
+## Stop a secret before a coding agent writes it
+
+Not in 0.4.4: it ships in the next release.
+
+A coding agent can put a key into a file before anyone reads the diff. With
+Claude Code, `--agent-hook claude-code` runs as a `PreToolUse` hook on the
+`Write` and `Edit` tools. Claude Code hands each of those calls to the hook
+before it runs; when the file would gain a secret, the hook blocks the call, so
+the value never reaches the disk. Add this to `.claude/settings.json` in the
+project, or to `~/.claude/settings.json` for every project:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "java -jar /path/to/secret-scanner-cli.jar --agent-hook claude-code --expect-sha256 <hex>"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`--self-sha256` prints the value for `--expect-sha256`, which makes the hook
+refuse any other file at that path. With a native executable, the command is
+its path. On Windows, write the path with `/`. Claude Code gives the agent the
+hook's message as the reason for the block:
+
+```text
+secret-scanner-cli: this change to src/config.py was blocked before it reached the disk. It adds 1 secret:
+
+  line 4:8  AWS_ACCESS_KEY (high)  AKIA...P8WZ
+
+AWS_ACCESS_KEY: An AWS access key ID, usually stored next to its secret access key.
+  Risk: Anyone who can read this file can act as you, or as your app, in AWS until the credential is revoked.
+  If this value is real, it has already passed through this conversation: tell the user, so they can decide whether to revoke or rotate it (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html). java -jar /path/to/secret-scanner-cli.jar --explain AWS_ACCESS_KEY lists every step.
+
+To go on:
+  1. Do not write the value into any file. Write the code so it reads the value at run time from an environment variable (process.env.NAME, os.environ["NAME"], System.getenv("NAME"), ${NAME}) or from a secret manager.
+  2. The real value goes in a file Git ignores, such as .env listed in .gitignore, or in the secret manager, and the user puts it there: this check blocks it in any file you write, .env included.
+
+Not a secret? Use an obvious placeholder (REPLACE_ME, ${API_KEY}), or ask the user to add the path to .scannerignore.
+```
+
+How the hook behaves:
+
+- **Only what the call adds is blocked.** It scans the file as it would be
+  after the call, and a value already in that file does not count. A key
+  written in two edits is caught when the second one completes it. An edit to
+  a file that already holds a secret is not stopped for that old secret; the
+  commit hook and the GitHub Action still report it.
+- **By default it blocks on exact formats**, like the commit hook. `--fail-on`,
+  `failOn`, `.scannerignore` and the rest of the configuration are read from the
+  session's working directory. Exclusions never apply to a file outside it.
+- **It fails closed.** Input it cannot read, an invalid configuration and
+  content over `--max-file-size` block the call with a message that says why,
+  so padding a file past the limit is no way around the check.
+- **Other tools pass unchecked.** A shell command (`echo ... > .env`) writes a
+  file without `Write` or `Edit`; the commit hook and the Action cover that.
+- **It is not a sandbox.** Once an agent has read a secret (a `.env` file, a
+  pasted key), the value is in its context, and the masked message does not take
+  it out. An agent can also change `.scannerignore`, the configuration or the
+  hook settings themselves; Claude Code's permission rules are where to stop
+  that.
+- **Each call starts the tool once.** With the jar, a call took about half a
+  second on my Windows machine. If a hook does not answer within Claude Code's
+  timeout, the call goes ahead.
+- `--lang es` writes the message in Spanish. For now it reads Claude Code's
+  input only.
 
 ## Configuration and exclusions
 
