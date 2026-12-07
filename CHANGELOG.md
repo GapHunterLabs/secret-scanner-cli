@@ -4,6 +4,14 @@
 
 ### Added
 
+- **A guard for coding agents: `--agent-hook claude-code`.** Set as a Claude Code `PreToolUse` hook on `Write` and
+  `Edit`, it reads each call before it runs and blocks it (exit 2) when the file would gain a secret, so the value
+  never reaches the disk. The agent reads the reason: where, which rule, the masked value, and to read the value from
+  an environment variable that the user fills in. Only what the call adds counts, so a key written in two edits is
+  caught and an edit to a file that already holds one is not stopped for it. It blocks on exact formats by default,
+  like the commit hook, and reads the configuration and `.scannerignore` from the session's working directory.
+  Input it cannot read, an invalid configuration and content over the size limit block the call too.
+
 - **Signed build attestations.** The jar and each native executable built on `main` get a signed build
   attestation (Sigstore, through GitHub's `actions/attest`), made only after every check in that run passed.
   `gh attestation verify <file> --repo GapHunterLabs/secret-scanner-cli --source-ref refs/heads/main` checks that

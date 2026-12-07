@@ -33,6 +33,7 @@ private data class Args(
     val installHook: Boolean = false,
     val uninstallHook: Boolean = false,
     val lang: Lang? = null,
+    val agentHook: String? = null,
 )
 
 /** Thrown to end a run with an exit code; caught only by [cliMain]. */
@@ -67,7 +68,7 @@ fun main(rawArgs: Array<String>) {
     val utf8 = !console || consoleIsUtf8()
     val out = if (!utf8) System.out else PrintStream(java.io.BufferedOutputStream(java.io.FileOutputStream(java.io.FileDescriptor.out), 1 shl 16), false, "UTF-8")
     val err = if (!utf8) System.err else PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.err), true, "UTF-8")
-    val code = cliMain(rawArgs, out, err, console)
+    val code = cliMain(rawArgs, out, err, console, input = System.`in`)
     out.flush()
     err.flush()
     if (code != 0) exitProcess(code)
@@ -82,16 +83,17 @@ fun main(rawArgs: Array<String>) {
 internal fun cliMain(
     rawArgs: Array<String>, out: PrintStream, err: PrintStream, isConsole: Boolean,
     workingDir: File = File("").absoluteFile,
+    input: java.io.InputStream = java.io.InputStream.nullInputStream(),
 ): Int {
     val io = Io(out, err, isConsole)
     return try {
-        execute(rawArgs, io, workingDir)
+        execute(rawArgs, io, workingDir, input)
     } catch (e: CliExit) {
         e.code
     }
 }
 
-private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
+private fun execute(rawArgs: Array<String>, io: Io, workingDir: File, input: java.io.InputStream): Int {
     val args = parseArgs(rawArgs, io) ?: return 0
     fun inWd(f: File) = if (f.isAbsolute) f else File(workingDir, f.path)
     if (args.installHook || args.uninstallHook) return hook(args, io, workingDir)
@@ -105,6 +107,7 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
             pathError(io, "--expect-sha256: the running ${artifact.kind.label} is $actual, expected $expected; refusing to scan with an unexpected artifact")
         }
     }
+    if (args.agentHook != null) return agentHook(args, io, workingDir, input)
     for (p in args.paths) if (!inWd(p).exists()) pathError(io, "path not found: ${consoleSafe(p.path)}")
     args.outFile?.let { o -> outFileProblem(inWd(o))?.let { pathError(io, it) } }
 
@@ -118,17 +121,7 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
     val base = repoTop ?: workingDir
     val config = loadConfig(args, io, base)
     val ignoreFile = File(base, ".scannerignore")
-    val ignore = try {
-        var rules = IgnoreRules.NONE
-        if (!args.noConfig && ignoreFile.isFile) rules = rules.plus(IgnoreRules.parse(ignoreFile.readLines(), ".scannerignore"))
-        config.exclude.forEachIndexed { n, p -> rules = rules.plus(IgnoreRules.single(p, "${config.source}: exclude[$n]")) }
-        args.excludes.forEach { p -> rules = rules.plus(IgnoreRules.single(p, "--exclude")) }
-        rules
-    } catch (e: IgnoreRules.Invalid) {
-        pathError(io, e.message ?: "invalid exclusion pattern")
-    } catch (e: java.io.IOException) {
-        pathError(io, "cannot read .scannerignore: ${e.message}")
-    }
+    val ignore = loadIgnore(args, io, config, ignoreFile)
 
     // The command line wins over the configuration file: --no-fail or --fail-on is the explicit, local choice.
     val failOn = when {
@@ -203,6 +196,19 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File): Int {
     return if (threshold != null && hits.any { it.severity >= threshold }) 1 else 0
 }
 
+/** `.scannerignore`, the configuration's `exclude` and `--exclude`, in that order. */
+private fun loadIgnore(args: Args, io: Io, config: Config, ignoreFile: File): IgnoreRules = try {
+    var rules = IgnoreRules.NONE
+    if (!args.noConfig && ignoreFile.isFile) rules = rules.plus(IgnoreRules.parse(ignoreFile.readLines(), ".scannerignore"))
+    config.exclude.forEachIndexed { n, p -> rules = rules.plus(IgnoreRules.single(p, "${config.source}: exclude[$n]")) }
+    args.excludes.forEach { p -> rules = rules.plus(IgnoreRules.single(p, "--exclude")) }
+    rules
+} catch (e: IgnoreRules.Invalid) {
+    pathError(io, e.message ?: "invalid exclusion pattern")
+} catch (e: java.io.IOException) {
+    pathError(io, "cannot read .scannerignore: ${e.message}")
+}
+
 /**
  * Scans the staged content of every staged regular file. Unlike a folder scan, the file extension
  * and the build and dependency folders don't matter: a file being committed is scanned (a `.env.local`
@@ -226,6 +232,75 @@ private fun scanStaged(top: File, options: ScanOptions, stats: ScanStats, io: Io
     }
     stats.durationMs = (System.nanoTime() - started) / 1_000_000
     return hits
+}
+
+/**
+ * `--agent-hook claude-code`: reads one `PreToolUse` call from [input] and exits 2, with the reason on stderr, when
+ * the file it writes would gain a secret at the `--fail-on` level (high by default, as for `--staged`). Exit 0 lets
+ * the call go ahead. Every error exits 2 too, which blocks the call: a hook that cannot check a write does not let it
+ * through. The configuration and `.scannerignore` are read from the session's `cwd`.
+ */
+private fun agentHook(args: Args, io: Io, workingDir: File, input: java.io.InputStream): Int {
+    val bytes = readCapped(input, AgentHook.MAX_INPUT_BYTES)
+        ?: pathError(io, "--agent-hook: the hook input is over ${AgentHook.MAX_INPUT_BYTES / (1024 * 1024)} MB, so it was not checked; blocked")
+    val call = try {
+        AgentHook.parse(String(bytes, Charsets.UTF_8), ::readTextOrNull)
+    } catch (e: AgentHook.BadInput) {
+        pathError(io, "--agent-hook: ${e.message}; blocked")
+    }
+    val change = call.change ?: return 0
+    val base = call.cwd?.takeIf { it.isDirectory } ?: workingDir
+    val config = loadConfig(args, io, base)
+    val ignore = loadIgnore(args, io, config, File(base, ".scannerignore"))
+    val failOn = when {
+        args.noFail -> "none"
+        args.failOn != null -> args.failOn
+        else -> config.failOn ?: "high"
+    }
+    val threshold = when (failOn) {
+        "none" -> return 0
+        "high" -> Severity.HIGH
+        else -> Severity.MEDIUM
+    }
+    val maxMb = args.maxFileSizeMb ?: config.maxFileSizeMb ?: ScanOptions.DEFAULT_MAX_FILE_MB
+    val options = ScanOptions(maxFileBytes = maxMb * 1024 * 1024, ignore = ignore, disabledRules = config.disableRules)
+
+    val absolute = change.file.absoluteFile.normalize()
+    val inside = Scanner.isWithin(absolute.path, base.absoluteFile.normalize().path)
+    val display = if (inside) absolute.relativeTo(base.absoluteFile.normalize()).path.replace(File.separatorChar, '/')
+    else absolute.path.replace(File.separatorChar, '/')
+    // Exclusion patterns are relative to the project; a file outside it is always checked.
+    if (inside && ignore.matches(display, isDirectory = false)) return 0
+    val size = change.after.toByteArray(Charsets.UTF_8).size.toLong()
+    if (options.maxFileBytes > 0 && size > options.maxFileBytes) {
+        pathError(io, "--agent-hook: ${consoleSafe(display)} would be ${size / (1024 * 1024)} MB, over the $maxMb MB limit, so it was not checked; " +
+            "blocked (--max-file-size or maxFileSizeMb raises the limit)")
+    }
+    val blocking = AgentHook.newFindings(change, display, options).filter { it.severity >= threshold }
+    if (blocking.isEmpty()) return 0
+    io.err.println(renderAgentBlock(blocking, change, display, args.lang ?: Lang.EN, args.maxFindings, explainCommand()))
+    return 2
+}
+
+/** All of [input], or null when it holds more than [limit] bytes. */
+private fun readCapped(input: java.io.InputStream, limit: Long): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(64 * 1024)
+    var total = 0L
+    while (true) {
+        val n = input.read(buf)
+        if (n < 0) return out.toByteArray()
+        total += n
+        if (total > limit) return null
+        out.write(buf, 0, n)
+    }
+}
+
+/** A file's text as UTF-8 without a leading byte-order mark, or null when it is not a readable file. */
+private fun readTextOrNull(file: File): String? = try {
+    if (!file.isFile || file.length() > AgentHook.MAX_INPUT_BYTES) null else file.readText(Charsets.UTF_8).removePrefix("\uFEFF")
+} catch (e: Exception) {
+    null
 }
 
 /** `--install-hook` / `--uninstall-hook`, on the repository in [workingDir]. */
@@ -370,7 +445,7 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
     while (i < rawArgs.size) {
         when (val arg = rawArgs[i]) {
             "--format", "--out", "--fail-on", "--config", "--max-file-size", "--max-findings", "--reveal", "--expect-sha256",
-            "--explain", "--lang" ->
+            "--explain", "--lang", "--agent-hook" ->
                 once(arg, value(++i, arg))
             "--exclude" -> excludes += value(++i, arg)
             "--no-fail", "--banner", "--no-banner", "--follow-external-links", "--quiet", "--verbose", "--no-config", "--dry-run",
@@ -429,12 +504,25 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
         if (extra.isNotEmpty()) usageError(io, "$flag takes no other option${if (allowed.isEmpty()) "" else " than --lang"} (got ${extra.sorted().joinToString()})")
         if (paths.isNotEmpty()) usageError(io, "$flag works on the repository you run it in and takes no path (got ${consoleSafe(paths.first().path)})")
     }
+    single["--agent-hook"]?.let { target ->
+        if (target !in AgentHook.TARGETS) usageError(io, "unknown --agent-hook '${consoleSafe(target)}' (expected ${AgentHook.TARGETS.joinToString("|")})")
+        // It reads one tool call from stdin and answers with its exit code: an option that does not change that check
+        // would be silently ignored, so it is refused.
+        val allowed = setOf("--agent-hook", "--lang", "--fail-on", "--no-fail", "--config", "--no-config", "--max-file-size",
+            "--max-findings", "--expect-sha256")
+        val extra = (single.keys - allowed) + (switches - allowed)
+        if (extra.isNotEmpty()) usageError(io, "--agent-hook takes only --lang, --fail-on, --no-fail, --config, --no-config, --exclude, " +
+            "--max-file-size, --max-findings and --expect-sha256 (got ${extra.sorted().joinToString()})")
+        if (paths.isNotEmpty()) usageError(io, "--agent-hook reads the tool call from stdin and takes no path (got ${consoleSafe(paths.first().path)})")
+    }
     val staged = "--staged" in switches
     if (staged) {
         if (paths.isNotEmpty()) usageError(io, "--staged scans what is staged in the current repository and takes no path (got ${consoleSafe(paths.first().path)})")
         for (f in listOf("--dry-run", "--follow-external-links")) if (f in switches) usageError(io, "$f does not apply to --staged")
     }
-    if (lang != null && !staged && "--install-hook" !in switches) usageError(io, "--lang applies only to --explain, --staged and --install-hook")
+    if (lang != null && !staged && "--install-hook" !in switches && "--agent-hook" !in single) {
+        usageError(io, "--lang applies only to --explain, --staged, --install-hook and --agent-hook")
+    }
 
     val format = single["--format"] ?: "text"
     if (format !in FORMATS) usageError(io, "unknown --format '$format' (expected ${FORMATS.joinToString("|")})")
@@ -462,7 +550,7 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
         configFile = single["--config"]?.let { File(it) }, noConfig = "--no-config" in switches, excludes = excludes,
         maxFileSizeMb = maxFileSize, maxFindings = maxFindings, reveal = reveal, dryRun = "--dry-run" in switches,
         expectSha256 = expect, staged = staged, installHook = "--install-hook" in switches,
-        uninstallHook = "--uninstall-hook" in switches, lang = lang,
+        uninstallHook = "--uninstall-hook" in switches, lang = lang, agentHook = single["--agent-hook"],
     )
 }
 
@@ -612,8 +700,13 @@ private fun printHelp(stream: PrintStream) {
           --uninstall-hook    Remove that hook (never a hook it did not write)
           --explain <RULE>    Print what a rule finds, why it matters and how to fix it,
                               then exit (for example --explain AWS_ACCESS_KEY)
-          --lang <code>       Language of --explain, --staged and the hook: en (default)
-                              or es
+          --agent-hook claude-code
+                              Run as a Claude Code PreToolUse hook on Write and Edit:
+                              read the tool call from stdin and exit 2 (block it)
+                              when it would add a secret to the file; high findings
+                              by default, as for --staged
+          --lang <code>       Language of --explain, --staged, the hook and
+                              --agent-hook: en (default) or es
           --self-sha256       Print the SHA-256 of this jar or executable and exit
           --expect-sha256 <hex>
                               Refuse to scan (exit 2) unless this jar or executable

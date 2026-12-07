@@ -302,6 +302,23 @@ object Scanner {
     internal fun scanBlob(content: ByteArray, fileName: String, display: String, options: ScanOptions, stats: ScanStats): List<ScanHit> =
         scanStream({ content.inputStream() }, content.size.toLong(), fileName, display, options, stats)
 
+    /**
+     * Scans text that is already decoded (what an agent is about to write), line by line with the rules a file gets
+     * by [fileName] and [display]. No size limit, binary sniff or byte-order mark handling beyond a leading U+FEFF:
+     * the caller checks the size, and a NUL character in the text must not make the scan skip it.
+     */
+    internal fun scanText(text: String, fileName: String, display: String, options: ScanOptions): List<ScanHit> {
+        val hits = mutableListOf<ScanHit>()
+        val heuristic = !CredentialHeuristic.isTemplateOrGeneratedFile(fileName)
+        val testPath = isTestPath(display)
+        val allowUnquoted = allowsUnquotedValues(fileName)
+        // lineSequence splits on \n, \r\n and \r, as BufferedReader does for a file.
+        text.removePrefix("\uFEFF").lineSequence().forEachIndexed { index, line ->
+            scanLine(line, index + 1, display, heuristic, testPath, allowUnquoted, options, hits)
+        }
+        return hits
+    }
+
     private fun scanStream(
         open: () -> java.io.InputStream, size: Long, fileName: String, display: String, options: ScanOptions, stats: ScanStats,
     ): List<ScanHit> {
