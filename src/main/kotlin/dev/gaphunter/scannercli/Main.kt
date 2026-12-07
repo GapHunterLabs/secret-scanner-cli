@@ -34,6 +34,7 @@ private data class Args(
     val uninstallHook: Boolean = false,
     val lang: Lang? = null,
     val agentHook: String? = null,
+    val mcp: Boolean = false,
 )
 
 /** Thrown to end a run with an exit code; caught only by [cliMain]. */
@@ -108,6 +109,7 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File, input: jav
         }
     }
     if (args.agentHook != null) return agentHook(args, io, workingDir, input)
+    if (args.mcp) return mcp(args, io, workingDir, input)
     for (p in args.paths) if (!inWd(p).exists()) pathError(io, "path not found: ${consoleSafe(p.path)}")
     args.outFile?.let { o -> outFileProblem(inWd(o))?.let { pathError(io, it) } }
 
@@ -282,6 +284,55 @@ private fun agentHook(args: Args, io: Io, workingDir: File, input: java.io.Input
     return 2
 }
 
+/**
+ * `--mcp [folder]`: serves the Git repository that holds the folder until stdin closes. The configuration and
+ * `.scannerignore` at the repository root are checked before the first message, so an invalid one stops the server
+ * with exit 2, and read again for each scan, so a fix applies without a restart. stdout carries only protocol messages.
+ */
+private fun mcp(args: Args, io: Io, workingDir: File, input: java.io.InputStream): Int {
+    val start = args.paths.single().let { if (it.isAbsolute) it else File(workingDir, it.path) }
+    if (!start.isDirectory) pathError(io, "--mcp needs a folder: ${consoleSafe(args.paths.single().path)} is not one")
+    val top = try {
+        GitIndex.topLevel(start)
+    } catch (e: GitIndex.Failure) {
+        pathError(io, "--mcp needs a Git working tree: ${e.message}")
+    }
+    fun prepare(log: Io): McpServer.Scan {
+        val config = loadConfig(args, log, top)
+        val ignore = loadIgnore(args, log, config, File(top, ".scannerignore"))
+        val failOn = when {
+            args.noFail -> "none"
+            args.failOn != null -> args.failOn
+            else -> config.failOn ?: "high"
+        }
+        val threshold = when (failOn) {
+            "none" -> null
+            "high" -> Severity.HIGH
+            else -> Severity.MEDIUM
+        }
+        val maxMb = args.maxFileSizeMb ?: config.maxFileSizeMb ?: ScanOptions.DEFAULT_MAX_FILE_MB
+        val options = ScanOptions(maxFileBytes = maxMb * 1024 * 1024, ignore = ignore, disabledRules = config.disableRules)
+        return McpServer.Scan(options, failOn, threshold, args.maxFindings ?: config.maxFindings ?: McpServer.DEFAULT_MAX_FINDINGS)
+    }
+    prepare(io)
+    val server = McpServer(
+        top, args.lang ?: Lang.EN,
+        prepare = {
+            val captured = java.io.ByteArrayOutputStream()
+            val quiet = Io(PrintStream(java.io.OutputStream.nullOutputStream()), PrintStream(captured, true, "UTF-8"), false)
+            try {
+                prepare(quiet)
+            } catch (e: CliExit) {
+                throw McpServer.ToolFailure(captured.toString("UTF-8").trim().removePrefix("secret-scanner-cli: "))
+            }
+        },
+        out = io.out,
+        log = { io.err.println("secret-scanner-cli: ${consoleSafe(it)}") },
+    )
+    server.serve(input)
+    return 0
+}
+
 /** All of [input], or null when it holds more than [limit] bytes. */
 private fun readCapped(input: java.io.InputStream, limit: Long): ByteArray? {
     val out = java.io.ByteArrayOutputStream()
@@ -449,7 +500,7 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
                 once(arg, value(++i, arg))
             "--exclude" -> excludes += value(++i, arg)
             "--no-fail", "--banner", "--no-banner", "--follow-external-links", "--quiet", "--verbose", "--no-config", "--dry-run",
-            "--staged", "--install-hook", "--uninstall-hook" -> {
+            "--staged", "--install-hook", "--uninstall-hook", "--mcp" -> {
                 if (!switches.add(arg)) usageError(io, "$arg was given twice")
             }
             "--version" -> { io.out.println("secret-scanner-cli $VERSION"); return null }
@@ -520,8 +571,18 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
         if (paths.isNotEmpty()) usageError(io, "--staged scans what is staged in the current repository and takes no path (got ${consoleSafe(paths.first().path)})")
         for (f in listOf("--dry-run", "--follow-external-links")) if (f in switches) usageError(io, "$f does not apply to --staged")
     }
-    if (lang != null && !staged && "--install-hook" !in switches && "--agent-hook" !in single) {
-        usageError(io, "--lang applies only to --explain, --staged, --install-hook and --agent-hook")
+    if ("--mcp" in switches) {
+        // It answers tool calls on stdin and stdout until stdin closes: an option that does not change a scan
+        // would be silently ignored, so it is refused.
+        val allowed = setOf("--mcp", "--lang", "--fail-on", "--no-fail", "--config", "--no-config", "--max-file-size",
+            "--max-findings", "--expect-sha256")
+        val extra = (single.keys - allowed) + (switches - allowed)
+        if (extra.isNotEmpty()) usageError(io, "--mcp takes only --lang, --fail-on, --no-fail, --config, --no-config, --exclude, " +
+            "--max-file-size, --max-findings, --expect-sha256 and one folder (got ${extra.sorted().joinToString()})")
+        if (paths.size > 1) usageError(io, "--mcp serves one repository and takes at most one folder (got ${paths.size})")
+    }
+    if (lang != null && !staged && "--install-hook" !in switches && "--agent-hook" !in single && "--mcp" !in switches) {
+        usageError(io, "--lang applies only to --explain, --staged, --install-hook, --agent-hook and --mcp")
     }
 
     val format = single["--format"] ?: "text"
@@ -551,6 +612,7 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
         maxFileSizeMb = maxFileSize, maxFindings = maxFindings, reveal = reveal, dryRun = "--dry-run" in switches,
         expectSha256 = expect, staged = staged, installHook = "--install-hook" in switches,
         uninstallHook = "--uninstall-hook" in switches, lang = lang, agentHook = single["--agent-hook"],
+        mcp = "--mcp" in switches,
     )
 }
 
@@ -705,8 +767,12 @@ private fun printHelp(stream: PrintStream) {
                               read the tool call from stdin and exit 2 (block it)
                               when it would add a secret to the file; high findings
                               by default, as for --staged
-          --lang <code>       Language of --explain, --staged, the hook and
-                              --agent-hook: en (default) or es
+          --mcp [folder]      Run as an MCP server on stdin and stdout for the Git
+                              repository that holds the folder (default: the current
+                              one). Tools: scan_changes (the secrets that uncommitted
+                              changes add, masked) and explain_rule
+          --lang <code>       Language of --explain, --staged, the hook,
+                              --agent-hook and --mcp: en (default) or es
           --self-sha256       Print the SHA-256 of this jar or executable and exit
           --expect-sha256 <hex>
                               Refuse to scan (exit 2) unless this jar or executable

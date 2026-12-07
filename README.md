@@ -64,7 +64,7 @@ secret ([Stop a secret before it is committed](#stop-a-secret-before-it-is-commi
 - [Output formats](#output-formats)
 - [What it detects](#what-it-detects), and [what to do about a finding](#what-to-do-about-a-finding)
 - [Stop a secret before it is committed](#stop-a-secret-before-it-is-committed), also [with the pre-commit framework](#with-the-pre-commit-framework)
-- [Stop a secret before a coding agent writes it](#stop-a-secret-before-a-coding-agent-writes-it)
+- [Stop a secret before a coding agent writes it](#stop-a-secret-before-a-coding-agent-writes-it), and [let a coding agent check its own changes (MCP)](#let-a-coding-agent-check-its-own-changes-mcp)
 - [Configuration and exclusions](#configuration-and-exclusions), and [reducing false positives](#reducing-false-positives-without-losing-coverage)
 - [GitHub Action](#github-action)
 - [Links that leave the scanned folder](#links-that-leave-the-scanned-folder)
@@ -471,6 +471,105 @@ How the hook behaves:
   timeout, the call goes ahead.
 - `--lang es` writes the message in Spanish. For now it reads Claude Code's
   input only.
+
+## Let a coding agent check its own changes (MCP)
+
+Not in 0.4.4: it ships in the next release.
+
+The hook above works in Claude Code only, and only on the file tools. `--mcp`
+works with any agent that speaks the Model Context Protocol: it runs a local
+server on stdin and stdout that the agent calls to check what it changed before
+it reports a task as done. Nothing leaves your machine. It has two tools:
+
+- `scan_changes` checks the files that differ from the last commit (modified,
+  added, and untracked files that Git does not ignore) and returns the secrets
+  they add: file, line, rule, severity, the masked value, whether it blocks at
+  the `--fail-on` level, and how to fix it. A secret that is already in the last
+  commit of the same file is counted, not listed; the commit hook and the Action
+  still report it. Its `path` argument narrows the scan to a folder or a file.
+- `explain_rule` gives what a rule finds, the risk and the steps to revoke or
+  rotate the credential.
+
+The server serves the Git repository of the folder it starts in, or of the
+folder given after `--mcp`. Give the client the project's own configuration:
+
+**Claude Code**: `.mcp.json` at the project root
+
+```json
+{
+  "mcpServers": {
+    "secret-scanner": {
+      "type": "stdio",
+      "command": "java",
+      "args": ["-jar", "/path/to/secret-scanner-cli.jar", "--mcp", "--expect-sha256", "<hex>"]
+    }
+  }
+}
+```
+
+**Codex**: `.codex/config.toml` in the project (Codex reads it in trusted
+projects only)
+
+```toml
+[mcp_servers.secret-scanner]
+command = "java"
+args = ["-jar", "/path/to/secret-scanner-cli.jar", "--mcp"]
+```
+
+**Cursor**: `.cursor/mcp.json` in the project; Cursor replaces
+`${workspaceFolder}` with the project folder
+
+```json
+{
+  "mcpServers": {
+    "secret-scanner": {
+      "type": "stdio",
+      "command": "java",
+      "args": ["-jar", "/path/to/secret-scanner-cli.jar", "--mcp", "${workspaceFolder}"]
+    }
+  }
+}
+```
+
+With a native executable, `command` is its path and `args` starts at `--mcp`.
+I checked the Claude Code configuration end to end with Claude Code 2.1.337;
+the Codex and Cursor ones follow their documentation. When a change adds a key,
+the agent gets this (shortened):
+
+```json
+{
+  "summary": {"scannedFiles": 1, "newFindings": 1, "blocking": 1, "failOn": "high",
+              "message": "1 new secret(s) in the changed files, 1 blocking at the configured level."},
+  "findings": [{"file": "src/config.py", "line": 4, "column": 22, "rule": "AWS_ACCESS_KEY",
+                "severity": "high", "masked": "AKIA...P8WZ", "blocking": true, "tags": []}],
+  "rules": {"AWS_ACCESS_KEY": {"title": "An AWS access key ID, usually stored next to its secret access key", "...": "..."}},
+  "howToFix": ["Do not write the value into any file. Write the code so it reads the value at run time from an environment variable ...", "..."]
+}
+```
+
+How the server behaves:
+
+- **It reads only the repository it serves.** A `path` that is absolute or
+  climbs out with `..` is refused, and a file reached through a folder link (a
+  symlink, or a junction on Windows) is skipped, not read.
+- **By default a finding blocks at `high`**, the exact formats, like the hooks.
+  Findings below that level are still listed, with `blocking` false.
+  `--fail-on`, `--no-fail`, `failOn`, `.scannerignore` and the rest of the
+  configuration come from the repository root and are read again on each call,
+  so a fix applies without a restart.
+- **It fails fast.** Outside a Git working tree, or with an invalid
+  configuration, it exits 2 before it answers anything, with the reason on
+  stderr. A configuration broken during a session makes that call a tool error.
+- **Values are only ever masked.** `--reveal` is refused, and so is any option
+  that would not change a scan.
+- **It is read-only and not a gate.** It never writes, and the agent decides
+  when to call it; the server's instructions ask it to call `scan_changes`
+  before it finishes. The hook, the commit hook and the Action are what stop a
+  secret whether or not the agent asks.
+- **Limits:** the first 10,000 changed files, 50 findings listed by default
+  (`--max-findings`), and messages up to 4 MB. It speaks MCP 2026-07-28 and the
+  earlier 2025-11-25 and 2025-06-18.
+- `--lang es` writes the summary, the fixes and the rule texts in Spanish.
 
 ## Configuration and exclusions
 

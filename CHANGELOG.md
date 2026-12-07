@@ -12,6 +12,15 @@
   like the commit hook, and reads the configuration and `.scannerignore` from the session's working directory.
   Input it cannot read, an invalid configuration and content over the size limit block the call too.
 
+- **An MCP server for coding agents: `--mcp`.** A local Model Context Protocol server on stdin and stdout, for any
+  agent that speaks MCP (Claude Code, Codex, Cursor). Its `scan_changes` tool checks the files that differ from the
+  last commit, untracked ones included, and returns the secrets they add: file, line, rule, the masked value, whether
+  it blocks at the `--fail-on` level, and how to fix it. A secret already in the last commit of the same file is
+  counted, not listed. `explain_rule` gives the risk and the steps to revoke or rotate a credential. It serves one
+  repository, reads nothing outside it (a `path` that leaves it is refused, and so is a file reached through a folder
+  link), and reads the configuration and `.scannerignore` again on each call. It speaks MCP 2026-07-28 and the
+  earlier 2025-11-25 and 2025-06-18.
+
 - **Signed build attestations.** The jar and each native executable built on `main` get a signed build
   attestation (Sigstore, through GitHub's `actions/attest`), made only after every check in that run passed.
   `gh attestation verify <file> --repo GapHunterLabs/secret-scanner-cli --source-ref refs/heads/main` checks that

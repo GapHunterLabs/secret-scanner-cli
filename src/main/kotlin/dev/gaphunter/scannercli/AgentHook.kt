@@ -178,7 +178,7 @@ internal fun renderAgentBlock(
     return lines.joinToString("\n")
 }
 
-private class AgentText(
+internal class AgentText(
     val stopped: (Int, String) -> String,
     val fragment: String,
     val line: String,

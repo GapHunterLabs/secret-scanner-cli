@@ -59,24 +59,74 @@ internal object GitIndex {
      * repeated. Only entries whose new mode is a regular file are kept. Anything that does not have
      * this shape is a [Failure], never a silently shorter list.
      */
-    internal fun parseRawDiff(raw: ByteArray): List<Staged> {
+    internal fun parseRawDiff(raw: ByteArray): List<Staged> =
+        parseRawEntries(raw).filter { it.newMode in REGULAR_FILE_MODES }.map { Staged(it.path, it.newId) }
+
+    /** One `git diff --raw` entry, whatever its modes. */
+    internal data class RawEntry(val oldId: String, val newMode: String, val newId: String, val path: String)
+
+    private val OBJECT_ID = Regex("[0-9a-f]{40}|[0-9a-f]{64}")
+
+    internal fun parseRawEntries(raw: ByteArray): List<RawEntry> {
         val fields = splitNul(raw)
         if (fields.size % 2 != 0) throw Failure("unexpected output from git diff --raw: ${fields.size} fields")
-        val out = mutableListOf<Staged>()
+        val out = mutableListOf<RawEntry>()
         for (i in fields.indices step 2) {
             val meta = String(fields[i], Charsets.UTF_8)
             val parts = meta.split(' ')
             if (!meta.startsWith(":") || parts.size != 5) throw Failure("unexpected entry from git diff --raw: ${consoleSafe(meta.take(120))}")
-            val newMode = parts[1]
-            val newId = parts[3]
-            if (!Regex("[0-9a-f]{40}|[0-9a-f]{64}").matches(newId)) throw Failure("unexpected blob id from git diff --raw: ${consoleSafe(newId.take(80))}")
-            if (newMode !in REGULAR_FILE_MODES) continue
+            for (id in listOf(parts[2], parts[3])) {
+                if (!OBJECT_ID.matches(id)) throw Failure("unexpected blob id from git diff --raw: ${consoleSafe(id.take(80))}")
+            }
             val path = String(fields[i + 1], Charsets.UTF_8)
             if (path.isEmpty()) throw Failure("git diff --raw reported an empty path")
-            out += Staged(path, newId)
+            out += RawEntry(parts[2], parts[1], parts[3], path)
         }
         return out
     }
+
+    /** A working-tree file that differs from HEAD: its path from the repository root and its HEAD blob (null when HEAD has no such file). */
+    data class Changed(val path: String, val headBlob: String?)
+
+    /**
+     * The regular files of the working tree that differ from HEAD (modified, added or changed in type, staged or not),
+     * then the untracked files Git does not ignore. Deleted files are left out. Before the first commit, every file in
+     * the index is new. Paths come back NUL-separated, so no file name is ever parsed as an option or split.
+     */
+    fun changedSinceHead(top: File): List<Changed> {
+        val tracked = if (hasHead(top)) {
+            parseRawEntries(git(top, listOf(
+                "diff", "HEAD", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff",
+                "--ignore-submodules=all", "--diff-filter=ACMT",
+            ))).filter { it.newMode in REGULAR_FILE_MODES }
+                .map { Changed(it.path, it.oldId.takeUnless { id -> id.all { c -> c == '0' } }) }
+        } else {
+            parseLsFilesStage(git(top, listOf("ls-files", "-s", "-z")))
+        }
+        val untracked = splitNul(git(top, listOf("ls-files", "-z", "--others", "--exclude-standard")))
+            .map { String(it, Charsets.UTF_8) }
+            .filter { it.isNotEmpty() }
+            .map { Changed(it, null) }
+        return (tracked + untracked).distinctBy { it.path }
+    }
+
+    private fun hasHead(top: File): Boolean = try {
+        git(top, listOf("rev-parse", "--verify", "--quiet", "HEAD^{commit}"))
+        true
+    } catch (e: Failure) {
+        false
+    }
+
+    /** `git ls-files -s -z`: `<mode> <id> <stage>` TAB `<path>` NUL. Only regular files, each path once. */
+    internal fun parseLsFilesStage(raw: ByteArray): List<Changed> =
+        splitNul(raw).map { String(it, Charsets.UTF_8) }.mapNotNull { entry ->
+            val tab = entry.indexOf('\t')
+            val parts = if (tab < 0) emptyList() else entry.substring(0, tab).split(' ')
+            if (parts.size != 3 || !OBJECT_ID.matches(parts[1]) || tab == entry.length - 1) {
+                throw Failure("unexpected entry from git ls-files -s: ${consoleSafe(entry.take(120))}")
+            }
+            if (parts[0] in REGULAR_FILE_MODES) Changed(entry.substring(tab + 1), null) else null
+        }.distinctBy { it.path }
 
     private fun splitNul(raw: ByteArray): List<ByteArray> {
         val out = mutableListOf<ByteArray>()
