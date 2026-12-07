@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- **Signed build attestations.** The jar and each native executable built on `main` get a signed build
+  attestation (Sigstore, through GitHub's `actions/attest`), made only after every check in that run passed.
+  `gh attestation verify <file> --repo GapHunterLabs/secret-scanner-cli --source-ref refs/heads/main` checks that
+  the file is the one a workflow of this repository built from `main`; a changed file, or one built from another
+  branch or repository, fails. Pull requests never get one. Releases up to 0.4.4 have none.
+
 ### Changed
 
 - **The README is easier to start with.** A quick start right after the introduction (download the release jar,
