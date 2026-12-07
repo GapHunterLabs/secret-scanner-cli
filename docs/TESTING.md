@@ -26,6 +26,7 @@ it runs only when I ask for it.
 | `PreCommitHookTest` | The pre-commit framework hook stays in step with the build: the launcher's `VERSION` is the build version and its `JAR_SHA256` is the checksum recorded for that version (the release commit that adds the checksum updates the launcher too); the manifest runs the launcher's console script with `pass_filenames: false`, `always_run`, `require_serial` and `verbose`, passes no `args` or `--staged` of its own; the launcher downloads only over HTTPS from this repository's releases. |
 | `ExplainHintTest` | The `--explain` step of the commit message names a command that runs this same tool: `java -jar` and the jar when this JVM's `java` is on `PATH`, else this JVM's full path (an empty `PATH`, empty entries, another JVM); a relative `PATH` entry never counts; `PATH` entries compared normalized, and without case only on Windows; a blank `java.home` never matches; a native executable is its path; without an artifact, the generic name; on Windows every path uses `/`; a space, a quote and each character a shell reads (`$ ; & ( ) * ~ # % ! \|`, a backslash on POSIX) are quoted for the platform; both lines that name it, in both languages; a control character in the path is escaped. `hook-e2e.sh` and `pre-commit-e2e.sh` run the command the real message prints. |
 | `SarifRuleHelpTest` | Every SARIF rule carries `fullDescription`, `help` (text and Markdown) and `helpUri` from the `--explain` catalog: the help text is the explanation without its header; `helpUri` is the provider page exactly when the catalog has one; a rule outside the catalog keeps only its short description; the help is written once per rule (200 findings, one rule) and an empty report has no rules. The Markdown shows the same words as the text for every title, risk and step: each character Markdown reads (`* _ [ ] < > # ~`, the backslash, the backtick and the pipe) is escaped, `https://` links become autolinks with sentence punctuation left outside, a link never takes an angle bracket, and `http://` or a bare `https://` stay text. |
+| `ConsoleEncodingTest` | A real console gets UTF-8 instead of the JVM's conversion only on Windows and only when Git started the process (`GIT_EXEC_PATH` set); empty or blank values do not count, and other systems are never switched. |
 | `DemoFixtureTest` | End to end on the small demo project in `src/test/resources/demo-fixture`: exactly seven expected findings, in both formats, with no complete secret in the output. |
 
 ### Test secrets
@@ -57,6 +58,13 @@ blocking), `args` (`--fail-on medium`, `--lang es`), a wrong `SECRET_SCANNER_CLI
 proxy (the kept jar, no network). It also runs the `--explain` command the message prints; with the release jar of
 a launcher pinned to 0.4.3 or earlier, which still printed the generic name, it says that check was skipped. CI runs
 both on every build.
+
+`.github/scripts/windows-console-e2e.ps1` checks the Spanish messages as a person sees them on Windows. Each case
+runs in a new console window set with `chcp` to code page 850, 1252 or 65001, and that console reads its own screen
+back: `--explain` in cmd, PowerShell and Git Bash; `git commit` with the hook from cmd and PowerShell; a Git alias;
+and PowerShell capturing the output with `[Console]::OutputEncoding` set to UTF-8. It also reports, without failing,
+the known gap: PowerShell capturing the output without that setting. CI runs it on Windows. The 0.4.3 jar fails
+the three cases Git starts under 850 and 1252.
 
 ## Stress suite (on demand)
 

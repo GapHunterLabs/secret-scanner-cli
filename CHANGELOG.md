@@ -11,6 +11,12 @@
 
 ### Fixed
 
+- **On Windows, the Spanish commit message keeps its accents in cmd and PowerShell.** "Todavía no está" showed
+  as "Todava no est": Git switches the console's output code page to UTF-8 while a hook runs and leaves the
+  input code page as it was (850 or 1252 on a Spanish or Western Windows), and Java picks its console encoding
+  from the input one, so the console dropped every accented letter. When Git started the tool (a hook, an alias)
+  on Windows, it now writes UTF-8 to the console.
+
 - **The commit message's `--explain` step names a command that runs.** It said `secret-scanner-cli --explain
   <RULE>`, a command that exists only if the tool is on `PATH` under that name. A jar run with `java -jar` or the
   pre-commit framework hook, whose jar lives in pre-commit's cache, had no such command. The step now names the
