@@ -24,7 +24,7 @@ repositories it cut the name + entropy findings from 75 to 0, 3 to 1,
 and 227 to 147 (the rest are cryptography test vectors in a vendored Go
 toolchain), while the exact-format findings stayed the same.
 
-**Status: v0.4.3.** Built as a companion channel to Gap Hunter Labs'
+**Status: v0.4.4.** Built as a companion channel to Gap Hunter Labs'
 [api-security-companion](https://github.com/GapHunterLabs/api-security-companion)
 IntelliJ plugin: its detection rules
 ([`SecretDetector.kt`](src/main/kotlin/dev/gaphunter/scannercli/SecretDetector.kt)
@@ -41,7 +41,7 @@ Requires JDK 21.
 git clone https://github.com/GapHunterLabs/secret-scanner-cli.git
 cd secret-scanner-cli
 ./gradlew shadowJar
-java -jar build/libs/secret-scanner-cli-0.4.3.jar --help
+java -jar build/libs/secret-scanner-cli-0.4.4.jar --help
 ```
 
 ### Native executables (preview, not signed)
@@ -100,7 +100,7 @@ executable runs, `--self-sha256` prints the hash of the file itself.
 ## Usage
 
 ```text
-java -jar secret-scanner-cli-0.4.3.jar [path...] [options]
+java -jar secret-scanner-cli-0.4.4.jar [path...] [options]
 
   path...             Directories and/or files to scan (default: current directory)
   --format <fmt>      Output format: text (default), sarif or json
@@ -147,7 +147,7 @@ Exit codes: 0 = no findings at the --fail-on level, 1 = findings at that level,
 Example:
 
 ```text
-$ java -jar secret-scanner-cli-0.4.3.jar my-repo
+$ java -jar secret-scanner-cli-0.4.4.jar my-repo
 my-repo/.env:1:19: [AWS_ACCESS_KEY] [high] Looks like an AWS access key ID (AKIA...WZ8K)
 my-repo/tests/fixtures/app.yaml:4:13: [GENERIC_HIGH_ENTROPY] [medium] Assigned to 'API_KEY_PROD' and looks like a real credential, not a placeholder or a reference (q7Lm...3Nb6) [test-or-example]
 
@@ -201,7 +201,7 @@ it, with a link to the provider's own page on revoking or rotating that
 credential where there is one. `--lang es` prints it in Spanish.
 
 ```text
-$ java -jar secret-scanner-cli-0.4.3.jar --explain AWS_ACCESS_KEY
+$ java -jar secret-scanner-cli-0.4.4.jar --explain AWS_ACCESS_KEY
 AWS_ACCESS_KEY (high): An AWS access key ID, usually stored next to its secret access key.
 
 Risk: Anyone who can read this file can act as you, or as your app, in AWS until the credential is revoked.
@@ -222,7 +222,7 @@ rotating the credential); providers move their pages, so a link can go stale.
 
 ```bash
 cd my-repo
-java -jar /path/to/secret-scanner-cli-0.4.3.jar --install-hook
+java -jar /path/to/secret-scanner-cli-0.4.4.jar --install-hook
 ```
 
 That writes a Git pre-commit hook. From then on every `git commit` scans what
@@ -239,7 +239,7 @@ AWS_ACCESS_KEY: An AWS access key ID, usually stored next to its secret access k
   It is not in Git history yet: the commit was stopped before it was made. To fix it:
     1. Take the value out of the file and load it from an environment variable or a secret manager. Keep files such as .env out of Git with .gitignore.
     2. Stage the fixed file again (git add -- .env) and commit.
-    3. If this value was ever committed, pushed or shared before, it is already exposed: revoke or rotate it (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html). java -jar /path/to/secret-scanner-cli-0.4.3.jar --explain AWS_ACCESS_KEY lists every step.
+    3. If this value was ever committed, pushed or shared before, it is already exposed: revoke or rotate it (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html). java -jar /path/to/secret-scanner-cli-0.4.4.jar --explain AWS_ACCESS_KEY lists every step.
 
 Not a secret? Make it look like a placeholder (REPLACE_ME, ${API_KEY}) or add its path to .scannerignore.
 ```
@@ -292,7 +292,7 @@ v0.4.3), add this to `.pre-commit-config.yaml` instead of `--install-hook`:
 ```yaml
 repos:
   - repo: https://github.com/GapHunterLabs/secret-scanner-cli
-    rev: v0.4.3
+    rev: v0.4.4
     hooks:
       - id: secret-scanner-cli
         # args: ['--fail-on', 'medium', '--lang', 'es']
@@ -400,7 +400,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.3
+      - uses: GapHunterLabs/secret-scanner-cli@v0.4.4
         with:
           path: '.'
 ```
@@ -408,7 +408,7 @@ jobs:
 ### Gradual adoption: fail only on exact formats, report the rest
 
 ```yaml
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.3
+      - uses: GapHunterLabs/secret-scanner-cli@v0.4.4
         with:
           fail-on: 'high'
           config: '.secret-scanner.json'
@@ -420,7 +420,7 @@ jobs:
 permissions:
   contents: read
 # ...
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.3
+      - uses: GapHunterLabs/secret-scanner-cli@v0.4.4
         with:
           fail-on-find: 'false'
           upload-sarif: 'false'
@@ -447,7 +447,7 @@ How the action is hardened:
   reports `src/Config.kt`); no absolute path is ever written.
 
 To check that the jar you run is the one you expect, pin its SHA-256 in the
-workflow: `java -jar secret-scanner-cli-0.4.3.jar --expect-sha256 <hex> .`
+workflow: `java -jar secret-scanner-cli-0.4.4.jar --expect-sha256 <hex> .`
 refuses to scan (exit 2) on any other artifact. `--self-sha256` prints it, and
 the JSON and SARIF reports record it.
 
