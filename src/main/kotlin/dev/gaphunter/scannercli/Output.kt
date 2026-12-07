@@ -190,6 +190,44 @@ internal fun sarifUriPrefix(root: java.io.File, workingDir: java.io.File): Strin
     return "$rel/"
 }
 
+/**
+ * A rule's `fullDescription`, `help` and `helpUri`, from the same catalog as `--explain` (in English), followed by
+ * ", ": GitHub code scanning shows them next to each alert, so the fix is in the alert itself. Empty for a rule the
+ * catalog does not have. `helpUri` is the provider's page on revoking the credential, only when there is one.
+ */
+internal fun sarifRuleHelp(kind: String): String {
+    val r = RemediationCatalog.of(kind, Lang.EN) ?: return ""
+    val text = (listOf("${r.title}.", "", "Risk: ${r.risk}", "", "What to do:") +
+        r.steps.mapIndexed { n, s -> "${n + 1}. $s" }).joinToString("\n")
+    val markdown = (listOf("${markdownText(r.title)}.", "", "**Risk:** ${markdownText(r.risk)}", "", "**What to do:**", "") +
+        r.steps.mapIndexed { n, s -> "${n + 1}. ${markdownText(s)}" }).joinToString("\n")
+    return """"fullDescription": {"text": ${jsonString(r.title + ".")}}, """ +
+        """"help": {"text": ${jsonString(text)}, "markdown": ${jsonString(markdown)}}, """ +
+        (r.docsUrl?.let { """"helpUri": ${jsonString(it)}, """ } ?: "")
+}
+
+private val HTTPS_URL = Regex("""https://[^\s<>"`]+""")
+private val MARKDOWN_SPECIAL = Regex("""[\\`*_\[\]<>|#~]""")
+
+/**
+ * Plain text as Markdown that shows the same words: each character Markdown reads (emphasis, code, links, HTML,
+ * tables, headings, strikethrough) is escaped with `\`, and an `https://` link becomes an autolink `<...>`, with
+ * sentence punctuation after it left outside.
+ */
+internal fun markdownText(plain: String): String {
+    val sb = StringBuilder()
+    var last = 0
+    for (m in HTTPS_URL.findAll(plain)) {
+        sb.append(MARKDOWN_SPECIAL.replace(plain.substring(last, m.range.first)) { "\\" + it.value })
+        val url = m.value.trimEnd('.', ',', ';', ':', ')', '!', '?')
+        sb.append('<').append(url).append('>')
+        sb.append(MARKDOWN_SPECIAL.replace(m.value.substring(url.length)) { "\\" + it.value })
+        last = m.range.last + 1
+    }
+    sb.append(MARKDOWN_SPECIAL.replace(plain.substring(last)) { "\\" + it.value })
+    return sb.toString()
+}
+
 internal fun renderSarif(hits: List<ScanHit>, uriPrefix: String = "", view: View = View()): String {
     val list = shown(hits, view)
     val fp = fingerprints(hits, uriPrefix)
@@ -197,6 +235,7 @@ internal fun renderSarif(hits: List<ScanHit>, uriPrefix: String = "", view: View
     val rulesJson = rules.joinToString(",\n") { kind ->
         val (text, severity) = SecretDetector.RULES[kind] ?: (kind to Severity.HIGH)
         """          {"id": ${jsonString(kind)}, "shortDescription": {"text": ${jsonString(text)}}, """ +
+            sarifRuleHelp(kind) +
             """"defaultConfiguration": {"level": "${severity.sarifLevel}"}, """ +
             """"properties": {"tags": ["security", "secret"], "security-severity": "${severity.securitySeverity}", "precision": "${if (kind == SecretDetector.GENERIC_KIND) "medium" else "high"}"}}"""
     }

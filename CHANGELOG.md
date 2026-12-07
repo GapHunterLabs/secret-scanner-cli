@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- **Each SARIF rule carries its fix.** Every rule in the SARIF report now has a `fullDescription`, a `help` with
+  the risk and the numbered steps from `--explain` (as text and as Markdown), and a `helpUri` with the provider's
+  page on revoking that credential when there is one. Code Scanning shows a rule's help next to its alerts, so
+  the steps are in the alert itself. The help is in English and is written once per rule, not once per finding.
+
 ### Fixed
 
 - **The commit message's `--explain` step names a command that runs.** It said `secret-scanner-cli --explain
