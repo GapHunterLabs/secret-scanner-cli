@@ -1,8 +1,9 @@
 name: Native binaries
 
 # Builds a native executable (no JDK needed to run it) on Linux, macOS and
-# Windows, and checks each one against the jar it was built from. Nothing is
-# published: the binaries are kept as workflow artifacts only.
+# Windows, and checks each one against the jar it was built from. The binaries
+# are kept as workflow artifacts; outside pull requests, each one also gets a
+# signed build attestation (see "Attest the executable").
 # Push only on main: a pull request already runs this through pull_request, and a
 # push trigger on every branch ran it twice per pull request, asking for two of
 # the scarce macOS arm64 runners instead of one.
@@ -29,7 +30,8 @@ on:
       - '.github/scripts/hook-e2e.sh'
   workflow_dispatch:
 
-# Least privilege: this workflow only reads the repository.
+# Least privilege: this workflow reads the repository, and the job may sign an
+# attestation for the executable it built.
 permissions:
   contents: read
 
@@ -37,6 +39,10 @@ jobs:
   native:
     name: native (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      id-token: write       # a short-lived Sigstore certificate for this run
+      attestations: write   # store the attestation with this repository
     # Counts from the moment a runner picks the job up, not the time it waits in
     # the queue. It stops a hung build early; it does not shorten a wait for a runner.
     timeout-minutes: ${{ matrix.timeout }}
@@ -153,6 +159,15 @@ jobs:
           F=$(basename "$BIN")
           if command -v sha256sum >/dev/null 2>&1; then sha256sum "$F"; else shasum -a 256 "$F"; fi > "$F.sha256"
           cat "$F.sha256"
+
+      # A signed record that this run built a file with this SHA-256 from this commit,
+      # after the checks above passed. Never for a pull request: push runs only on
+      # main, and workflow_dispatch needs write access to the repository.
+      - name: Attest the executable
+        if: github.event_name != 'pull_request'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v4.2.2
+        with:
+          subject-path: ${{ env.BIN }}
 
       - name: Upload the executable
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

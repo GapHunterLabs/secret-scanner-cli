@@ -59,7 +59,7 @@ secret ([Stop a secret before it is committed](#stop-a-secret-before-it-is-commi
 
 ## Contents
 
-- [Install / build](#install--build), and the [native executables](#native-executables-preview-not-signed)
+- [Install / build](#install--build), the [native executables](#native-executables-preview-not-signed), and [where a release file came from](#check-where-a-release-file-came-from)
 - [Usage](#usage)
 - [Output formats](#output-formats)
 - [What it detects](#what-it-detects), and [what to do about a finding](#what-to-do-about-a-finding)
@@ -135,6 +135,26 @@ file came from. The "Record the SHA-256" step in the log of the workflow run tha
 built it (the release notes link to that run) prints the same hash from GitHub's
 side, so a match there shows the file is the one that run built. Once the
 executable runs, `--self-sha256` prints the hash of the file itself.
+
+### Check where a release file came from
+
+Release files built after 0.4.4, the jar and each executable, come with a
+signed build attestation. The workflow run that built the file signs, through
+[Sigstore](https://www.sigstore.dev/), a record of its SHA-256, this repository,
+the commit and the workflow. It signs only after every check in that run has
+passed. The [GitHub CLI](https://cli.github.com/) checks it:
+
+```bash
+gh attestation verify secret-scanner-cli-linux-x64 \
+  --repo GapHunterLabs/secret-scanner-cli --source-ref refs/heads/main
+```
+
+The command is the same for the jar or any other executable. A file changed
+after the build, or built from a branch other than `main` or in another
+repository, fails the check. Once a file passes, pin its SHA-256 with
+`--expect-sha256` (the hook that `--install-hook` writes already does).
+Releases up to 0.4.4 have only the SHA-256 checks above. An attestation is not
+code signing: macOS and Windows still treat the executables as described above.
 
 ## Usage
 
