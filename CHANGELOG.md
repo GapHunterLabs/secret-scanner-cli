@@ -8,7 +8,8 @@
   attestation (Sigstore, through GitHub's `actions/attest`), made only after every check in that run passed.
   `gh attestation verify <file> --repo GapHunterLabs/secret-scanner-cli --source-ref refs/heads/main` checks that
   the file is the one a workflow of this repository built from `main`; a changed file, or one built from another
-  branch or repository, fails. Pull requests never get one. Releases up to 0.4.4 have none.
+  branch or repository, fails. Pull requests never get one. Of the files already released, only the 0.4.4 jar
+  has one: the first attested build on `main` used the same source and produced the same bytes.
 
 ### Changed
 
