@@ -167,7 +167,7 @@ terminal or a CI log.
 | Format | Where it goes | What it carries | Use it for |
 | --- | --- | --- | --- |
 | `text` | stdout (or `--out`) | One line per finding (`path:line:column: [RULE] [severity] description (masked)`), then the summary | People, local runs |
-| `sarif` | stdout (or `--out`); the summary goes to stderr | SARIF 2.1.0: rule metadata with `security-severity`, `error`/`warning` level per finding, start and end column (`columnKind: utf16CodeUnits`), a stable `partialFingerprints` entry, and the run's numbers in `runs[0].properties` | GitHub Code Scanning and other security dashboards |
+| `sarif` | stdout (or `--out`); the summary goes to stderr | SARIF 2.1.0: rule metadata with `security-severity` and, for each rule, the fix from `--explain` (`help` in text and Markdown, and `helpUri`, the provider's page on revoking that credential, when there is one), `error`/`warning` level per finding, start and end column (`columnKind: utf16CodeUnits`), a stable `partialFingerprints` entry, and the run's numbers in `runs[0].properties` | GitHub Code Scanning and other security dashboards |
 | `json` | stdout (or `--out`); the summary goes to stderr | `tool` (name, version, jar SHA-256), `summary` (counts by rule and severity, files scanned and skipped, duration) and `findings` (path, line, columns, rule, severity, masked value, fingerprint, tags) | Scripts and other automation |
 
 No format ever contains a complete secret. By default each secret is shown
