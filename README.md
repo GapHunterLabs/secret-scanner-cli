@@ -3,7 +3,7 @@
 # secret-scanner-cli
 
 Local, offline secret scanning from the command line or a GitHub Action:
-no IDE required. Detects 32 credential formats by their exact shape, plus
+no IDE required. It detects 32 credential formats by their exact shape, plus
 a name + Shannon-entropy check for a real credential assigned to a
 credential-named key. Text, JSON and SARIF output; SARIF goes straight
 into GitHub Code Scanning.
@@ -24,14 +24,53 @@ repositories it cut the name + entropy findings from 75 to 0, 3 to 1,
 and 227 to 147 (the rest are cryptography test vectors in a vendored Go
 toolchain), while the exact-format findings stayed the same.
 
-**Status: v0.4.4.** Built as a companion channel to Gap Hunter Labs'
+**Status: v0.4.4.** I built it as a companion to my
 [api-security-companion](https://github.com/GapHunterLabs/api-security-companion)
-IntelliJ plugin: its detection rules
-([`SecretDetector.kt`](src/main/kotlin/dev/gaphunter/scannercli/SecretDetector.kt)
-is a manual, deliberate port, not a shared module; see the file header
-for where this copy differs), packaged for teams that don't use a
-JetBrains IDE, or want the check in CI. What changed in each version is in
-[CHANGELOG.md](CHANGELOG.md).
+IntelliJ plugin, for teams that don't use a JetBrains IDE or want the check in
+CI. [`SecretDetector.kt`](src/main/kotlin/dev/gaphunter/scannercli/SecretDetector.kt)
+carries the plugin's detection rules: I port them by hand, on purpose, instead
+of sharing a module, and the file header says where this copy differs. What
+changed in each version is in [CHANGELOG.md](CHANGELOG.md).
+
+## Quick start
+
+With Java 21, download the release jar and point it at a folder:
+
+```bash
+curl -LO https://github.com/GapHunterLabs/secret-scanner-cli/releases/download/v0.4.4/secret-scanner-cli-0.4.4.jar
+sha256sum secret-scanner-cli-0.4.4.jar    # compare with the release notes
+java -jar secret-scanner-cli-0.4.4.jar my-repo
+```
+
+```text
+my-repo/.env:1:19: [AWS_ACCESS_KEY] [high] Looks like an AWS access key ID (AKIA...P8WZ)
+
+secret-scanner-cli: 1 finding(s) in my-repo
+secret-scanner-cli: scanned 2 file(s), 49 bytes, in 0.14 s
+secret-scanner-cli: by rule: AWS_ACCESS_KEY 1
+secret-scanner-cli: by severity: 1 high
+```
+
+Each finding is one line: file, line and column, the rule, its severity and a
+masked view of the value, never the whole secret. The exit code is 1 when there
+is a finding and 0 when there is none. From there, `--explain AWS_ACCESS_KEY`
+says how to fix it, and `--install-hook` stops the next commit that carries a
+secret ([Stop a secret before it is committed](#stop-a-secret-before-it-is-committed)).
+
+## Contents
+
+- [Install / build](#install--build), and the [native executables](#native-executables-preview-not-signed)
+- [Usage](#usage)
+- [Output formats](#output-formats)
+- [What it detects](#what-it-detects), and [what to do about a finding](#what-to-do-about-a-finding)
+- [Stop a secret before it is committed](#stop-a-secret-before-it-is-committed), also [with the pre-commit framework](#with-the-pre-commit-framework)
+- [Configuration and exclusions](#configuration-and-exclusions), and [reducing false positives](#reducing-false-positives-without-losing-coverage)
+- [GitHub Action](#github-action)
+- [Links that leave the scanned folder](#links-that-leave-the-scanned-folder)
+- [What this tool is not](#what-this-tool-is-not)
+- [Privacy](#privacy)
+- [Support this project](#support-this-project)
+- [License](#license)
 
 ## Install / build
 
@@ -52,12 +91,12 @@ so it runs without a JDK. Before an executable is kept, the workflow checks it
 against the jar it was built from: the same findings in text, JSON and SARIF, the
 same fingerprints, and its own SHA-256 self-check.
 
-Since v0.4.0 they are attached to each
+Since v0.4.0 I attach them to each
 [GitHub Release](https://github.com/GapHunterLabs/secret-scanner-cli/releases), each
 with a `.sha256` file, and the release notes list their hashes. They are a preview:
 the jar above is still the supported way to run the tool.
 
-**None of these executables is code-signed.** On macOS that has consequences:
+**I don't code-sign these executables.** On macOS that has consequences:
 
 - The macOS executable is not signed with an Apple Developer ID and is not
   notarized by Apple.
@@ -350,8 +389,8 @@ use the same ones:
 
 Every key is optional. An unknown key, a value of the wrong type or an unknown
 rule id is an error that names it (exit 2), never a setting quietly ignored.
-Command-line flags win over the file. The file is JSON only: YAML would need a
-parser dependency, and this tool ships as one jar with no dependencies.
+Command-line flags win over the file. I kept the file JSON only: YAML would need
+a parser dependency, and the tool ships as one jar with no dependencies.
 
 Exclusion patterns come from `.scannerignore` (next to the configuration file),
 the configuration's `exclude` list and `--exclude`. They follow a subset of
@@ -407,23 +446,26 @@ jobs:
 
 ### Gradual adoption: fail only on exact formats, report the rest
 
+In the workflow above, replace the `GapHunterLabs/secret-scanner-cli` step with
+this one:
+
 ```yaml
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.4
-        with:
-          fail-on: 'high'
-          config: '.secret-scanner.json'
+- uses: GapHunterLabs/secret-scanner-cli@v0.4.4
+  with:
+    fail-on: 'high'
+    config: '.secret-scanner.json'
 ```
 
 ### Report only, no Code Scanning (private repository without Advanced Security)
 
+In the workflow above, remove `security-events: write` from `permissions`, and
+replace the `GapHunterLabs/secret-scanner-cli` step with this one:
+
 ```yaml
-permissions:
-  contents: read
-# ...
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.4
-        with:
-          fail-on-find: 'false'
-          upload-sarif: 'false'
+- uses: GapHunterLabs/secret-scanner-cli@v0.4.4
+  with:
+    fail-on-find: 'false'
+    upload-sarif: 'false'
 ```
 
 Inputs: `path` (default `.`), `fail-on-find` (default `true`), `fail-on`
@@ -434,12 +476,12 @@ default 25), `upload-sarif` (default `true`, via
 Code Scanning on the repo; public repos have it free, private repos need GitHub
 Advanced Security). Outputs: `finding-count`, `sarif-file`.
 
-How the action is hardened:
+How I hardened the action:
 
 - Every input reaches the script through an environment variable, never through
   `${{ }}` inside the script text, and each one is checked before use, so a path
   like `repo$(touch x)` is just a path that does not exist.
-- Third-party actions are pinned to a full commit SHA, not a tag.
+- I pin third-party actions to a full commit SHA, not a tag.
 - Workflow commands are switched off (`::stop-commands::`) around everything the
   tool prints, so a committed file named `::error::...` cannot inject one, and
   they come back on every exit path.
@@ -478,7 +520,7 @@ Known blind spots: multi-line string values aren't matched, and a
 value split across string concatenation (`"AKIA" + "IOSF..."`) won't
 be caught either (the same is true of the IntelliJ plugin's
 PSI-based version: concatenation defeats both).
-It's meant to catch the common, careless case cheaply, not to replace
+I built it to catch the common, careless case cheaply, not to replace
 a dedicated secret-scanning product for anything security-critical.
 
 ## Privacy

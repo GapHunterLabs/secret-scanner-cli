@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The README is easier to start with.** A quick start right after the introduction (download the release jar,
+  check its SHA-256, scan a folder, read the result), then a table of contents. The GitHub Action fragments for
+  gradual adoption and report-only runs now start at column 0 and say which step of the full workflow they
+  replace, so they no longer mix two indentation levels.
+
 ## 0.4.4
 
 ### Added
