@@ -8,7 +8,7 @@ import kotlin.system.exitProcess
 
 internal const val VERSION = "0.4.4"
 
-private val FORMATS = listOf("text", "sarif", "json")
+private val FORMATS = listOf("text", "sarif", "json", "markdown")
 
 private data class Args(
     val paths: List<File>,
@@ -173,6 +173,7 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File, input: jav
     val output = when (args.format) {
         "sarif" -> renderSarif(hits, "", view)
         "json" -> renderJson(hits, view)
+        "markdown" -> OwnerReport.render(hits, label, threshold, failOn, args.lang ?: Lang.EN, view)
         else -> if (args.staged) renderStaged(hits, threshold, args.lang ?: Lang.EN, view, explainCommand()) else renderText(hits, label, view)
     }
 
@@ -581,12 +582,13 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
             "--max-file-size, --max-findings, --expect-sha256 and one folder (got ${extra.sorted().joinToString()})")
         if (paths.size > 1) usageError(io, "--mcp serves one repository and takes at most one folder (got ${paths.size})")
     }
-    if (lang != null && !staged && "--install-hook" !in switches && "--agent-hook" !in single && "--mcp" !in switches) {
-        usageError(io, "--lang applies only to --explain, --staged, --install-hook, --agent-hook and --mcp")
-    }
-
     val format = single["--format"] ?: "text"
     if (format !in FORMATS) usageError(io, "unknown --format '$format' (expected ${FORMATS.joinToString("|")})")
+    if (lang != null && !staged && "--install-hook" !in switches && "--agent-hook" !in single && "--mcp" !in switches && format != "markdown") {
+        usageError(io, "--lang applies only to --explain, --staged, --install-hook, --agent-hook, --mcp and --format markdown")
+    }
+    // The Markdown report is written to be passed on (a job summary, a comment, an email): it never shows more than the masked view.
+    if (format == "markdown" && "--reveal" in single) usageError(io, "--reveal does not apply to --format markdown, which only ever shows masked values")
     val failOn = single["--fail-on"]?.also {
         if (it !in Config.FAIL_ON_VALUES) usageError(io, "unknown --fail-on '$it' (expected ${Config.FAIL_ON_VALUES.joinToString("|")})")
     }
@@ -734,7 +736,8 @@ private fun printHelp(stream: PrintStream) {
         Usage: secret-scanner-cli [path...] [options]
 
           path...             Directories and/or files to scan (default: current directory)
-          --format <fmt>      Output format: text (default), sarif or json
+          --format <fmt>      Output format: text (default), sarif, json or markdown
+                              (a plain-language report with masked values only)
           --out <file>        Write the report to a file instead of stdout
           --fail-on <level>   Exit 1 only for findings at this severity or above:
                               all (default), medium, high, or none
@@ -771,8 +774,8 @@ private fun printHelp(stream: PrintStream) {
                               repository that holds the folder (default: the current
                               one). Tools: scan_changes (the secrets that uncommitted
                               changes add, masked) and explain_rule
-          --lang <code>       Language of --explain, --staged, the hook,
-                              --agent-hook and --mcp: en (default) or es
+          --lang <code>       Language of --explain, --staged, the hook, --agent-hook,
+                              --mcp and --format markdown: en (default) or es
           --self-sha256       Print the SHA-256 of this jar or executable and exit
           --expect-sha256 <hex>
                               Refuse to scan (exit 2) unless this jar or executable

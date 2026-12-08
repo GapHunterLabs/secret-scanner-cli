@@ -4,6 +4,15 @@
 
 ### Added
 
+- **A report for whoever decides: `--format markdown`, and a job summary in the Action.** A one-page report in plain
+  language: a red, yellow or green status at the `--fail-on` level, the counts by severity, what to rotate first for
+  each rule with the provider's revocation page, and the findings with masked values only. The first 100 findings are
+  listed by default (`--max-findings` changes it), `--lang es` writes it in Spanish, and `--reveal` is refused, since
+  the report is written to be passed on. A file name goes in escaped, so it cannot add a link, HTML, a table column
+  or a line break. The Action adds it to the job summary on every run, failed runs included, with no token or extra
+  permission; `job-summary: 'false'` leaves it out, `lang: 'es'` translates it, and the `summary-file` output gives its
+  path.
+
 - **A guard for coding agents: `--agent-hook claude-code`.** Set as a Claude Code `PreToolUse` hook on `Write` and
   `Edit`, it reads each call before it runs and blocks it (exit 2) when the file would gain a secret, so the value
   never reaches the disk. The agent reads the reason: where, which rule, the masked value, and to read the value from

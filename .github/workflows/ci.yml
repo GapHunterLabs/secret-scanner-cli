@@ -111,3 +111,77 @@ jobs:
           path: 'src/main'
           fail-on-find: 'true'
           upload-sarif: 'false'
+
+  # The job summary end to end: a folder with a made-up AWS key (built at run time, never stored whole in this
+  # repository), scanned by the action as a consumer would use it.
+  action-report:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Write a folder with a fake key
+        run: |
+          mkdir -p report-fixture
+          printf 'AWS_ACCESS_KEY_ID = "AKIA%s"\n' "Q7LM2XV9RT4KP8WZ" > report-fixture/config.py
+          printf 'Nothing to see here.\n' > report-fixture/README.md
+
+      - name: Report only, in Spanish
+        id: es
+        uses: ./
+        with:
+          path: 'report-fixture'
+          fail-on-find: 'false'
+          upload-sarif: 'false'
+          lang: 'es'
+      - name: Fail on high, in English (expected to fail)
+        id: en
+        continue-on-error: true
+        uses: ./
+        with:
+          path: 'report-fixture'
+          fail-on: 'high'
+          upload-sarif: 'false'
+      - name: No summary
+        id: off
+        uses: ./
+        with:
+          path: 'report-fixture'
+          fail-on-find: 'false'
+          upload-sarif: 'false'
+          job-summary: 'false'
+      - name: An unknown language (expected to fail)
+        id: badlang
+        continue-on-error: true
+        uses: ./
+        with:
+          path: 'report-fixture'
+          upload-sarif: 'false'
+          lang: 'fr'
+
+      - name: Check the reports
+        env:
+          ES_FILE: ${{ steps.es.outputs.summary-file }}
+          ES_COUNT: ${{ steps.es.outputs.finding-count }}
+          EN_FILE: ${{ steps.en.outputs.summary-file }}
+          EN_OUTCOME: ${{ steps.en.outcome }}
+          OFF_FILE: ${{ steps.off.outputs.summary-file }}
+          BADLANG_OUTCOME: ${{ steps.badlang.outcome }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          FULL="AKIA""Q7LM2XV9RT4KP8WZ"
+          [ "$ES_COUNT" = "1" ] || fail "expected 1 finding, got '$ES_COUNT'"
+          [ "$ES_FILE" != "$EN_FILE" ] || fail "two uses of the action in one job wrote the same report file"
+          for f in "$ES_FILE" "$EN_FILE"; do
+            [ -s "$f" ] || fail "no report at '$f'"
+            grep -q 'AKIA[.][.][.]P8WZ' "$f" || fail "the masked value is missing from $f"
+            if grep -q "$FULL" "$f"; then fail "the full key is in $f"; fi
+            grep -q '<https://docs[.]aws[.]amazon[.]com/' "$f" || fail "the revocation link is missing from $f"
+          done
+          grep -q '1 posible secreto para revisar' "$ES_FILE" || fail "the Spanish report-only status is missing"
+          grep -q 'Esta revisión solo informa' "$ES_FILE" || fail "the Spanish report-only line is missing"
+          grep -q '1 possible secret needs action' "$EN_FILE" || fail "the English failing status is missing"
+          [ "$EN_OUTCOME" = "failure" ] || fail "fail-on high with a high finding should fail the step, got $EN_OUTCOME"
+          [ -z "$OFF_FILE" ] || fail "job-summary false still wrote '$OFF_FILE'"
+          [ "$BADLANG_OUTCOME" = "failure" ] || fail "lang 'fr' should fail the step, got $BADLANG_OUTCOME"
+          echo "action-report: all checks passed"
