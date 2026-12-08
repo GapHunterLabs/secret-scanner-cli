@@ -66,7 +66,7 @@ secret ([Stop a secret before it is committed](#stop-a-secret-before-it-is-commi
 - [Stop a secret before it is committed](#stop-a-secret-before-it-is-committed), also [with the pre-commit framework](#with-the-pre-commit-framework)
 - [Stop a secret before a coding agent writes it](#stop-a-secret-before-a-coding-agent-writes-it), and [let a coding agent check its own changes (MCP)](#let-a-coding-agent-check-its-own-changes-mcp)
 - [Configuration and exclusions](#configuration-and-exclusions), and [reducing false positives](#reducing-false-positives-without-losing-coverage)
-- [GitHub Action](#github-action)
+- [GitHub Action](#github-action), and [the job summary](#the-job-summary)
 - [Links that leave the scanned folder](#links-that-leave-the-scanned-folder)
 - [What this tool is not](#what-this-tool-is-not)
 - [Privacy](#privacy)
@@ -168,7 +168,8 @@ and Windows still treat the executables as described above.
 java -jar secret-scanner-cli-0.4.4.jar [path...] [options]
 
   path...             Directories and/or files to scan (default: current directory)
-  --format <fmt>      Output format: text (default), sarif or json
+  --format <fmt>      Output format: text (default), sarif, json or markdown
+                      (a plain-language report with masked values only)
   --out <file>        Write the report to a file instead of stdout
   --fail-on <level>   Exit 1 only for findings at this severity or above:
                       all (default), medium, high, or none
@@ -196,8 +197,11 @@ java -jar secret-scanner-cli-0.4.4.jar [path...] [options]
   --uninstall-hook    Remove that hook (never a hook it did not write)
   --explain <RULE>    Print what a rule finds, why it matters and how to fix it,
                       then exit (for example --explain AWS_ACCESS_KEY)
-  --lang <code>       Language of --explain, --staged and the hook: en (default)
-                      or es
+  --agent-hook claude-code
+                      Run as a Claude Code PreToolUse hook on Write and Edit
+  --mcp [folder]      Run as an MCP server on stdin and stdout
+  --lang <code>       Language of --explain, --staged, the hook, --agent-hook,
+                      --mcp and --format markdown: en (default) or es
   --self-sha256       Print the SHA-256 of this jar or executable and exit
   --expect-sha256 <hex>
                       Refuse to scan (exit 2) unless this jar or executable
@@ -234,11 +238,15 @@ terminal or a CI log.
 | `text` | stdout (or `--out`) | One line per finding (`path:line:column: [RULE] [severity] description (masked)`), then the summary | People, local runs |
 | `sarif` | stdout (or `--out`); the summary goes to stderr | SARIF 2.1.0: rule metadata with `security-severity` and, for each rule, the fix from `--explain` (`help` in text and Markdown, and `helpUri`, the provider's page on revoking that credential, when there is one), `error`/`warning` level per finding, start and end column (`columnKind: utf16CodeUnits`), a stable `partialFingerprints` entry, and the run's numbers in `runs[0].properties` | GitHub Code Scanning and other security dashboards |
 | `json` | stdout (or `--out`); the summary goes to stderr | `tool` (name, version, jar SHA-256), `summary` (counts by rule and severity, files scanned and skipped, duration) and `findings` (path, line, columns, rule, severity, masked value, fingerprint, tags) | Scripts and other automation |
+| `markdown` | stdout (or `--out`); the summary goes to stderr | A report in plain language: a status line (red when a finding is at the `--fail-on` level, yellow when there are findings below it, green when there are none), the counts by severity, what to rotate first for each rule with the provider's revocation page, and a table of findings with masked values. The first 100 findings by default (`--max-findings` changes it); `--lang es` writes it in Spanish | A GitHub job summary or comment, or a report for whoever decides what happens next |
 
 No format ever contains a complete secret. By default each secret is shown
 as its first 4 and last 4 characters (`abcd...wxyz`) when it has 16 or more,
 its first 2 when it has 8 to 15, and nothing below that. `--reveal <N>` shows
-the first N characters (at most 64) when you need to tell two keys apart.
+the first N characters (at most 64) when you need to tell two keys apart; the
+Markdown report refuses it, since it is written to be passed on. A file name
+goes into the Markdown report escaped, so it cannot add a link, HTML, a table
+column or a line break.
 
 The SARIF fingerprint is built from the rule, the path, a SHA-256 of the
 secret and which occurrence of that secret in that file it is. It has no line
@@ -669,13 +677,28 @@ replace the `GapHunterLabs/secret-scanner-cli` step with this one:
     upload-sarif: 'false'
 ```
 
+### The job summary
+
+Not in 0.4.4: it ships in the next release.
+
+Each run adds a report in plain language to the job's summary page, so whoever
+opens the run sees the result without reading the log or having Code Scanning:
+a red, yellow or green status, the counts by severity, what to rotate first
+with the provider's revocation page, and the findings with masked values only
+(the `--format markdown` report). It is written before the step fails, so it is
+there on a failed run too, and it uses no token and no extra permission.
+`lang: 'es'` writes it in Spanish, and
+`job-summary: 'false'` leaves it out.
+
 Inputs: `path` (default `.`), `fail-on-find` (default `true`), `fail-on`
 (`all`, `medium`, `high` or `none`; default `all`), `config` (default: the
 repository's `.secret-scanner.json` when present), `max-file-size` (megabytes;
 default 25), `upload-sarif` (default `true`, via
 `github/codeql-action/upload-sarif`, which needs `security-events: write` and
 Code Scanning on the repo; public repos have it free, private repos need GitHub
-Advanced Security). Outputs: `finding-count`, `sarif-file`.
+Advanced Security), `job-summary` (default `true`) and `lang` (`en` or `es`;
+default `en`). Outputs: `finding-count`, `sarif-file`, `summary-file` (the
+Markdown report, empty when `job-summary` is `false`).
 
 How I hardened the action:
 

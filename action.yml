@@ -30,6 +30,14 @@ inputs:
     description: "Upload results to GitHub Code Scanning via github/codeql-action/upload-sarif. Requires the calling workflow to grant 'security-events: write' and to have Code Scanning available (public repos have this for free; private repos need GitHub Advanced Security)."
     required: false
     default: 'true'
+  job-summary:
+    description: "Add a plain-language report (status, what to rotate first, masked findings) to the job summary. Set to 'false' to leave it out."
+    required: false
+    default: 'true'
+  lang:
+    description: "Language of the job summary: 'en' (default) or 'es'."
+    required: false
+    default: 'en'
 
 outputs:
   finding-count:
@@ -38,6 +46,9 @@ outputs:
   sarif-file:
     description: 'Path to the generated SARIF file.'
     value: ${{ steps.scan.outputs.sarif-file }}
+  summary-file:
+    description: "Path to the Markdown report added to the job summary; empty when job-summary is 'false'."
+    value: ${{ steps.scan.outputs.summary-file }}
 
 runs:
   using: 'composite'
@@ -102,6 +113,8 @@ runs:
         FAIL_ON: ${{ inputs.fail-on }}
         CONFIG_PATH: ${{ inputs.config }}
         MAX_FILE_SIZE: ${{ inputs.max-file-size }}
+        JOB_SUMMARY: ${{ inputs.job-summary }}
+        SUMMARY_LANG: ${{ inputs.lang }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -eo pipefail
@@ -115,6 +128,15 @@ runs:
         case "$FAIL_ON" in
           all|medium|high|none) ;;
           *) echo "::error::fail-on must be one of all, medium, high, none"; exit 2 ;;
+        esac
+        case "$(printf '%s' "$JOB_SUMMARY" | tr '[:upper:]' '[:lower:]')" in
+          true) SUMMARY=1 ;;
+          false) SUMMARY=0 ;;
+          *) echo "::error::job-summary must be 'true' or 'false'"; exit 2 ;;
+        esac
+        case "$SUMMARY_LANG" in
+          en|es) ;;
+          *) echo "::error::lang must be 'en' or 'es'"; exit 2 ;;
         esac
         ARGS=("$SCAN_PATH" --no-banner)
         if [ -n "$CONFIG_PATH" ]; then ARGS+=(--config "$CONFIG_PATH"); fi
@@ -143,6 +165,29 @@ runs:
           exit "$RC"
         fi
         COUNT=$(jq '.runs[0].properties.findings // (.runs[0].results | length)' "$SARIF_PATH")
+        # The report is written before the run that may fail the step, so the summary is there when it fails.
+        # It goes to a new folder under the runner's temp folder, never into the scanned workspace, so a second
+        # use of the action in the same job does not overwrite the first report. A report that cannot be
+        # written is a warning: the scan above already decided the result.
+        if [ "$SUMMARY" = "1" ]; then
+          SRC=0
+          SUMMARY_DIR="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/secret-scanner-XXXXXX")" || SRC=$?
+          SUMMARY_PATH="$SUMMARY_DIR/summary.md"
+          LEVEL="$FAIL_ON"
+          if [ "$FAIL" = "0" ]; then LEVEL="none"; fi
+          if [ "$SRC" -eq 0 ]; then
+            java -jar "$JAR" "${ARGS[@]}" --format markdown --lang "$SUMMARY_LANG" --fail-on "$LEVEL" --quiet --out "$SUMMARY_PATH" || SRC=$?
+          fi
+          if [ "$SRC" -le 1 ] && [ -s "$SUMMARY_PATH" ]; then
+            if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$SUMMARY_PATH" >> "$GITHUB_STEP_SUMMARY"; fi
+            echo "summary-file=$SUMMARY_PATH" >> "$GITHUB_OUTPUT"
+          else
+            resume_commands
+            echo "::warning::secret-scanner-cli could not write the job summary (exit code $SRC)"
+            STOP_TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+            echo "::stop-commands::$STOP_TOKEN"
+          fi
+        fi
         if [ "$COUNT" -gt 0 ]; then
           if [ "$FAIL" = "1" ]; then
             java -jar "$JAR" "${ARGS[@]}" --fail-on "$FAIL_ON" || RC=$?
