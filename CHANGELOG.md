@@ -4,6 +4,13 @@
 
 ### Added
 
+- **A comment on the pull request, from the Action (`pr-comment: 'true'`).** The same plain-language report, kept in one
+  comment that each push edits; it turns green when the findings are gone, and a pull request without findings gets
+  none. It needs `pull-requests: write`. Pull requests from forks and from Dependabot, whose token can only read, get
+  a notice instead, and a comment GitHub refuses is a warning, never a failed step. Each scan path has its own comment,
+  the action edits only one it wrote, and the comment lists 50 findings at most (10 when long file names would not
+  fit). New outputs `comment-file` and `comment-url`.
+
 - **A report for whoever decides: `--format markdown`, and a job summary in the Action.** A one-page report in plain
   language: a red, yellow or green status at the `--fail-on` level, the counts by severity, what to rotate first for
   each rule with the provider's revocation page, and the findings with masked values only. The first 100 findings are
