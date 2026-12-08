@@ -68,15 +68,18 @@ class NoiseAndDotenvTest {
     }
 
     @Test
-    fun namesThatOnlyLookLikeDotenvAreNotRead() {
+    fun namesThatOnlyLookLikeDotenvAreReadWithoutTheUnquotedRule() {
+        // Since every file is read, these names are opened too; they are still not dotenv files, so an unquoted
+        // `KEY=value` in them is not a finding.
         for (name in listOf("env.local", "my.envelope", ".environment", ".envrc.bak2", "environment", "README", ".envrcx")) {
-            assertFalse(name, Scanner.isScannableName(name))
+            assertTrue(name, Scanner.isScannableName(name))
+            assertFalse(name, Scanner.allowsUnquotedValues(name))
         }
         write("env.local", "API_TOKEN=$v\n")
         write("my.envelope", "API_TOKEN=$v\n")
         assertEquals(0, scanFolder().size)
         assertTrue(Scanner.isScannableName("app.KT"))
-        assertTrue(Scanner.isScannableName(".env"))
+        assertTrue(Scanner.allowsUnquotedValues(".env"))
     }
 
     @Test
@@ -104,9 +107,11 @@ class NoiseAndDotenvTest {
         write(".env.local", "x\n")
         write("a.kt", "x\n")
         write("notes.txt", "x\n")
+        write("logo.png", "x\n")
         val seen = mutableListOf<String>()
         Scanner.walk(root, "", ScanOptions(maxFileBytes = 0), ScanStats()) { _, display -> seen += display }
-        assertEquals(listOf(".env.local", "a.kt"), seen.sorted())
+        // Every file but a binary format, which --dry-run does not list either.
+        assertEquals(listOf(".env.local", "a.kt", "notes.txt"), seen.sorted())
     }
 
     // --- code that reads a variable ---

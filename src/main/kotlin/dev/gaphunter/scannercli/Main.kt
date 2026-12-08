@@ -450,7 +450,7 @@ private fun printNotices(io: Io, stats: ScanStats, verbose: Boolean) {
     }
     block(stats.externalLinks, "link(s) that lead outside the scanned folder", " (--follow-external-links scans them)")
     block(stats.tooLarge, "file(s) over the size limit", " (--max-file-size raises it)")
-    block(stats.binary, "binary file(s) with a text extension", "")
+    block(stats.binary, "binary file(s)", "")
     block(stats.unreadable, "unreadable file(s)", "")
     if (verbose) block(stats.decodedAsUtf16, "file(s) read as UTF-16 without a byte-order mark", "")
 }
@@ -749,6 +749,7 @@ private fun printHelp(stream: PrintStream) {
           --no-fail           Always exit 0 (same as --fail-on none)
           --quiet             Only findings and errors: no banner, summary or notices
           --verbose           List every skipped file and link, and the run's numbers
+                              (images, archives and other binary formats are not listed)
           --config <file>     Read this JSON configuration instead of ./.secret-scanner.json
           --no-config         Ignore ./.secret-scanner.json and ./.scannerignore
           --exclude <glob>    Leave out matching paths (repeatable; gitignore-style)

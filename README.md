@@ -178,6 +178,7 @@ java -jar secret-scanner-cli-0.5.0.jar [path...] [options]
   --no-fail           Always exit 0 (same as --fail-on none)
   --quiet             Only findings and errors: no banner, summary or notices
   --verbose           List every skipped file and link, and the run's numbers
+                      (images, archives and other binary formats are not listed)
   --config <file>     Read this JSON configuration instead of ./.secret-scanner.json
   --no-config         Ignore ./.secret-scanner.json and ./.scannerignore
   --exclude <glob>    Leave out matching paths (repeatable; gitignore-style)
@@ -394,10 +395,17 @@ exact formats block the commit, name + entropy guesses are listed.
 
 ### How files are read
 
-- Only files with a source or configuration extension are read; build output,
-  dependency folders and VCS metadata are skipped. Dotenv files are read
-  whatever they end in (`.env.local`, `.env.production`, `docker.env.prod`,
-  `.envrc`); in templates such as `.env.example` only exact formats count.
+- Every file is read except build output, dependency folders, VCS metadata, the
+  IntelliJ Platform Gradle plugin's IDE sandbox (`.intellijPlatform`) and
+  formats that are binary by definition (images, archives, compiled code, fonts,
+  audio, video, office documents), which are not opened. That includes files
+  without an extension (`Dockerfile`, `id_rsa`), keys (`.pem`, `.key`, `.ppk`),
+  Terraform, SQL, Markdown and plain text. A folder scan, `--staged`, the agent
+  hook and the MCP server read the same files.
+- A file's name decides how it is read, not whether: unquoted `KEY=value` pairs
+  count only in configuration files (`.env` and its variants such as
+  `.env.local` or `.envrc`, `.properties`, `.ini`, `.yml`, shell scripts...), and
+  in templates such as `.env.example` and in lock files only exact formats count.
 - A file larger than `--max-file-size` (25 MB by default) is skipped and listed.
 - A NUL byte in the first 8 KB means binary content behind a text extension: the
   file is skipped and listed (the same rule git uses).

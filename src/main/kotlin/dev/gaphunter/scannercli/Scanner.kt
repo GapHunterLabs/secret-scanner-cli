@@ -68,29 +68,34 @@ object Scanner {
     private val SKIP_DIRS = setOf(
         ".git", ".gradle", ".idea", "node_modules", "build", "dist",
         "target", "out", "vendor", ".venv", "venv", "__pycache__",
+        // The IntelliJ Platform Gradle plugin's sandbox and IDE caches: a local IDE install, hundreds of binary
+        // cache files without an extension once a folder scan reads every file.
+        ".intellijPlatform",
     )
 
-    // Extensions worth reading as text. A file with one of these that turns out
-    // to be binary is caught by the content sniff in [readText] and skipped.
-    private val SCAN_EXTENSIONS = setOf(
-        "kt", "kts", "java", "py", "js", "jsx", "ts", "tsx", "go", "rb",
-        "php", "cs", "cpp", "c", "h", "hpp", "rs", "swift", "sh", "bash",
-        "yml", "yaml", "json", "properties", "env", "xml", "toml", "ini",
-        "cfg", "conf", "gradle",
+    // Formats that are binary by definition: a folder scan does not open them, and does not list them as skipped
+    // either, so a repository full of images does not flood the summary. Anything else is opened, and binary
+    // content behind another name is caught by the content sniff in [readText], skipped and listed. Key stores
+    // (`.jks`, `.p12`, `.pfx`) stay out of this list on purpose: they are listed, since the file itself is a secret.
+    private val BINARY_EXTENSIONS = setOf(
+        "png", "jpg", "jpeg", "gif", "bmp", "ico", "icns", "webp", "tif", "tiff", "psd", "heic", "avif", "svgz",
+        "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp",
+        "zip", "gz", "tgz", "bz2", "xz", "zst", "7z", "rar", "tar", "jar", "war", "ear", "aar", "apk", "ipa", "nupkg", "whl",
+        "class", "dex", "so", "dll", "dylib", "exe", "o", "a", "lib", "obj", "pyc", "pyo", "wasm",
+        "woff", "woff2", "ttf", "otf", "eot",
+        "mp3", "mp4", "m4a", "wav", "ogg", "flac", "mov", "avi", "mkv", "webm",
     )
 
     /**
-     * True for a file a folder scan reads: a source or configuration extension, or a dotenv file whose name ends in
-     * another word. `.env.local`, `.env.production`, `docker.env.prod` and `.env.bak` are where secrets live, and
-     * up to 0.4.1 a folder scan never opened them because their extension is `local`, `production`... (only
-     * `--staged` and a file named on the command line read them). `.envrc` (direnv) holds shell exports.
-     * Template variants (`.env.example`, `.env.sample`) are read too; [CredentialHeuristic.isTemplateOrGeneratedFile]
-     * keeps the name + entropy guess off there, so only exact formats are reported in them.
+     * True for a file a folder scan reads: every file except the formats in [BINARY_EXTENSIONS]. Up to 0.5.0 a folder
+     * scan read only a list of source and configuration extensions, so `config.txt`, `README.md`, `main.tf`,
+     * `Dockerfile`, `id_rsa`, `server.pem` or `.ppk` files were never opened there, while `--staged`, the agent hook and
+     * a file named on the command line read them. Now every mode reads the same files. What a file's name still
+     * decides is how it is read: unquoted `KEY=value` pairs only in [allowsUnquotedValues] files, and no name +
+     * entropy guess in templates and lock files ([CredentialHeuristic.isTemplateOrGeneratedFile]).
      */
-    internal fun isScannableName(fileName: String): Boolean {
-        val name = fileName.lowercase()
-        return name.substringAfterLast('.', "") in SCAN_EXTENSIONS || ".env." in name || name == ".envrc"
-    }
+    internal fun isScannableName(fileName: String): Boolean =
+        fileName.lowercase().substringAfterLast('.', "") !in BINARY_EXTENSIONS
 
     // Coarse assignment-line heuristic: `key = "value"` / `key: "value"` /
     // `"key": "value"`. Group 1 = key, group 2 = the quote character actually used,

@@ -129,7 +129,7 @@ class CommitGuardTest {
         val r = cli("--staged", "--max-file-size", "1")
         assertEquals(r.stdout + r.stderr, 0, r.exitCode)
         assertTrue(r.stderr, r.stderr.contains("skipped 1 file(s) over the size limit: big.env"))
-        assertTrue(r.stderr, r.stderr.contains("skipped 1 binary file(s) with a text extension: blob.env"))
+        assertTrue(r.stderr, r.stderr.contains("skipped 1 binary file(s): blob.env"))
     }
 
     @Test

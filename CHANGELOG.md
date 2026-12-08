@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A folder scan, and so the GitHub Action, now reads every file that is not binary by definition.** Up to 0.5.0 it
+  read only a list of source and configuration extensions, so a secret in `config.txt`, `README.md`, `main.tf`,
+  `terraform.tfvars`, a `Dockerfile`, a script such as `deploy.ps1`, a `.sql` file or a notebook was never reported,
+  and neither was a private key in `id_rsa`, `server.pem`, `server.key` or a PuTTY `.ppk` file. `--staged` and the
+  agent hook already read those files, so the same file could stop a commit and still pass the Action. Images,
+  archives, compiled code, fonts, audio, video and office documents are not opened; binary content behind any other
+  name is still skipped and listed. A file's name now decides only how it is read: unquoted `KEY=value` pairs still
+  count only in configuration files, and templates and lock files still report exact formats only, so the new files
+  add no name + entropy guesses on unquoted lines. `.intellijPlatform` (the IDE sandbox and caches of the IntelliJ
+  Platform Gradle plugin) joins the folders a scan skips, and the notice for binary files no longer says "with a text
+  extension".
+
 ## 0.5.0
 
 ### Added
