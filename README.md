@@ -24,7 +24,7 @@ repositories it cut the name + entropy findings from 75 to 0, 3 to 1,
 and 227 to 147 (the rest are cryptography test vectors in a vendored Go
 toolchain), while the exact-format findings stayed the same.
 
-**Status: v0.4.4.** I built it as a companion to my
+**Status: v0.5.0.** I built it as a companion to my
 [api-security-companion](https://github.com/GapHunterLabs/api-security-companion)
 IntelliJ plugin, for teams that don't use a JetBrains IDE or want the check in
 CI. [`SecretDetector.kt`](src/main/kotlin/dev/gaphunter/scannercli/SecretDetector.kt)
@@ -37,9 +37,9 @@ changed in each version is in [CHANGELOG.md](CHANGELOG.md).
 With Java 21, download the release jar and point it at a folder:
 
 ```bash
-curl -LO https://github.com/GapHunterLabs/secret-scanner-cli/releases/download/v0.4.4/secret-scanner-cli-0.4.4.jar
-sha256sum secret-scanner-cli-0.4.4.jar    # compare with the release notes
-java -jar secret-scanner-cli-0.4.4.jar my-repo
+curl -LO https://github.com/GapHunterLabs/secret-scanner-cli/releases/download/v0.5.0/secret-scanner-cli-0.5.0.jar
+sha256sum secret-scanner-cli-0.5.0.jar    # compare with the release notes
+java -jar secret-scanner-cli-0.5.0.jar my-repo
 ```
 
 ```text
@@ -82,7 +82,7 @@ Requires JDK 21.
 git clone https://github.com/GapHunterLabs/secret-scanner-cli.git
 cd secret-scanner-cli
 ./gradlew shadowJar
-java -jar build/libs/secret-scanner-cli-0.4.4.jar --help
+java -jar build/libs/secret-scanner-cli-0.5.0.jar --help
 ```
 
 ### Native executables (preview, not signed)
@@ -166,7 +166,7 @@ and Windows still treat the executables as described above.
 ## Usage
 
 ```text
-java -jar secret-scanner-cli-0.4.4.jar [path...] [options]
+java -jar secret-scanner-cli-0.5.0.jar [path...] [options]
 
   path...             Directories and/or files to scan (default: current directory)
   --format <fmt>      Output format: text (default), sarif, json, markdown or
@@ -218,7 +218,7 @@ Exit codes: 0 = no findings at the --fail-on level, 1 = findings at that level,
 Example:
 
 ```text
-$ java -jar secret-scanner-cli-0.4.4.jar my-repo
+$ java -jar secret-scanner-cli-0.5.0.jar my-repo
 my-repo/.env:1:19: [AWS_ACCESS_KEY] [high] Looks like an AWS access key ID (AKIA...WZ8K)
 my-repo/tests/fixtures/app.yaml:4:13: [GENERIC_HIGH_ENTROPY] [medium] Assigned to 'API_KEY_PROD' and looks like a real credential, not a placeholder or a reference (q7Lm...3Nb6) [test-or-example]
 
@@ -278,7 +278,7 @@ it, with a link to the provider's own page on revoking or rotating that
 credential where there is one. `--lang es` prints it in Spanish.
 
 ```text
-$ java -jar secret-scanner-cli-0.4.4.jar --explain AWS_ACCESS_KEY
+$ java -jar secret-scanner-cli-0.5.0.jar --explain AWS_ACCESS_KEY
 AWS_ACCESS_KEY (high): An AWS access key ID, usually stored next to its secret access key.
 
 Risk: Anyone who can read this file can act as you, or as your app, in AWS until the credential is revoked.
@@ -299,7 +299,7 @@ rotating the credential); providers move their pages, so a link can go stale.
 
 ```bash
 cd my-repo
-java -jar /path/to/secret-scanner-cli-0.4.4.jar --install-hook
+java -jar /path/to/secret-scanner-cli-0.5.0.jar --install-hook
 ```
 
 That writes a Git pre-commit hook. From then on every `git commit` scans what
@@ -316,7 +316,7 @@ AWS_ACCESS_KEY: An AWS access key ID, usually stored next to its secret access k
   It is not in Git history yet: the commit was stopped before it was made. To fix it:
     1. Take the value out of the file and load it from an environment variable or a secret manager. Keep files such as .env out of Git with .gitignore.
     2. Stage the fixed file again (git add -- .env) and commit.
-    3. If this value was ever committed, pushed or shared before, it is already exposed: revoke or rotate it (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html). java -jar /path/to/secret-scanner-cli-0.4.4.jar --explain AWS_ACCESS_KEY lists every step.
+    3. If this value was ever committed, pushed or shared before, it is already exposed: revoke or rotate it (https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html). java -jar /path/to/secret-scanner-cli-0.5.0.jar --explain AWS_ACCESS_KEY lists every step.
 
 Not a secret? Make it look like a placeholder (REPLACE_ME, ${API_KEY}) or add its path to .scannerignore.
 ```
@@ -369,7 +369,7 @@ v0.4.3), add this to `.pre-commit-config.yaml` instead of `--install-hook`:
 ```yaml
 repos:
   - repo: https://github.com/GapHunterLabs/secret-scanner-cli
-    rev: v0.4.4
+    rev: v0.5.0
     hooks:
       - id: secret-scanner-cli
         # args: ['--fail-on', 'medium', '--lang', 'es']
@@ -410,7 +410,7 @@ exact formats block the commit, name + entropy guesses are listed.
 
 ## Stop a secret before a coding agent writes it
 
-Not in 0.4.4: it ships in the next release.
+Since 0.5.0.
 
 A coding agent can put a key into a file before anyone reads the diff. With
 Claude Code, `--agent-hook claude-code` runs as a `PreToolUse` hook on the
@@ -486,7 +486,7 @@ How the hook behaves:
 
 ## Let a coding agent check its own changes (MCP)
 
-Not in 0.4.4: it ships in the next release.
+Since 0.5.0.
 
 The hook above works in Claude Code only, and only on the file tools. `--mcp`
 works with any agent that speaks the Model Context Protocol: it runs a local
@@ -652,7 +652,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: GapHunterLabs/secret-scanner-cli@v0.4.4
+      - uses: GapHunterLabs/secret-scanner-cli@v0.5.0
         with:
           path: '.'
 ```
@@ -663,7 +663,7 @@ In the workflow above, replace the `GapHunterLabs/secret-scanner-cli` step with
 this one:
 
 ```yaml
-- uses: GapHunterLabs/secret-scanner-cli@v0.4.4
+- uses: GapHunterLabs/secret-scanner-cli@v0.5.0
   with:
     fail-on: 'high'
     config: '.secret-scanner.json'
@@ -675,7 +675,7 @@ In the workflow above, remove `security-events: write` from `permissions`, and
 replace the `GapHunterLabs/secret-scanner-cli` step with this one:
 
 ```yaml
-- uses: GapHunterLabs/secret-scanner-cli@v0.4.4
+- uses: GapHunterLabs/secret-scanner-cli@v0.5.0
   with:
     fail-on-find: 'false'
     upload-sarif: 'false'
@@ -683,7 +683,7 @@ replace the `GapHunterLabs/secret-scanner-cli` step with this one:
 
 ### The job summary
 
-Not in 0.4.4: it ships in the next release.
+Since 0.5.0.
 
 Each run adds a report in plain language to the job's summary page, so whoever
 opens the run sees the result without reading the log or having Code Scanning:
@@ -696,7 +696,7 @@ there on a failed run too, and it uses no token and no extra permission.
 
 ### A comment on the pull request
 
-Not in 0.4.4: it ships in the next release.
+Since 0.5.0.
 
 With `pr-comment: 'true'`, the action keeps one comment on the pull request with
 the same report and edits it on every push, so whoever reviews the change sees
@@ -763,7 +763,7 @@ How I hardened the action:
   with no space and no line break.
 
 To check that the jar you run is the one you expect, pin its SHA-256 in the
-workflow: `java -jar secret-scanner-cli-0.4.4.jar --expect-sha256 <hex> .`
+workflow: `java -jar secret-scanner-cli-0.5.0.jar --expect-sha256 <hex> .`
 refuses to scan (exit 2) on any other artifact. `--self-sha256` prints it, and
 the JSON and SARIF reports record it.
 
