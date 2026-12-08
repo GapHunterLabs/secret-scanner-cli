@@ -157,6 +157,26 @@ jobs:
           path: 'report-fixture'
           upload-sarif: 'false'
           lang: 'fr'
+      # This job has only 'contents: read', so on a pull request GitHub refuses the comment: the action must
+      # end with a warning and a passing step, and post nothing. On a push it skips the comment. Granting this
+      # job 'pull-requests: write' would make it comment on every pull request.
+      - name: A pull request comment without the permission to write one
+        id: comment
+        uses: ./
+        with:
+          path: 'report-fixture'
+          fail-on-find: 'false'
+          upload-sarif: 'false'
+          job-summary: 'false'
+          pr-comment: 'true'
+      - name: An unknown pr-comment value (expected to fail)
+        id: badcomment
+        continue-on-error: true
+        uses: ./
+        with:
+          path: 'report-fixture'
+          upload-sarif: 'false'
+          pr-comment: 'yes'
 
       - name: Check the reports
         env:
@@ -166,6 +186,10 @@ jobs:
           EN_OUTCOME: ${{ steps.en.outcome }}
           OFF_FILE: ${{ steps.off.outputs.summary-file }}
           BADLANG_OUTCOME: ${{ steps.badlang.outcome }}
+          COMMENT_FILE: ${{ steps.comment.outputs.comment-file }}
+          COMMENT_URL: ${{ steps.comment.outputs.comment-url }}
+          COMMENT_OUTCOME: ${{ steps.comment.outcome }}
+          BADCOMMENT_OUTCOME: ${{ steps.badcomment.outcome }}
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
@@ -184,4 +208,11 @@ jobs:
           [ "$EN_OUTCOME" = "failure" ] || fail "fail-on high with a high finding should fail the step, got $EN_OUTCOME"
           [ -z "$OFF_FILE" ] || fail "job-summary false still wrote '$OFF_FILE'"
           [ "$BADLANG_OUTCOME" = "failure" ] || fail "lang 'fr' should fail the step, got $BADLANG_OUTCOME"
+          [ "$COMMENT_OUTCOME" = "success" ] || fail "a comment that cannot be posted must not fail the step, got $COMMENT_OUTCOME"
+          [ -s "$COMMENT_FILE" ] || fail "no pull request comment text at '$COMMENT_FILE'"
+          head -n1 "$COMMENT_FILE" | grep -q '^<!-- secret-scanner-cli report [0-9]* -->$' || fail "the comment does not start with its marker"
+          grep -q 'AKIA[.][.][.]P8WZ' "$COMMENT_FILE" || fail "the masked value is missing from the comment"
+          if grep -q "$FULL" "$COMMENT_FILE"; then fail "the full key is in the comment"; fi
+          [ -z "$COMMENT_URL" ] || fail "a job without 'pull-requests: write' reported a comment at '$COMMENT_URL'"
+          [ "$BADCOMMENT_OUTCOME" = "failure" ] || fail "pr-comment 'yes' should fail the step, got $BADCOMMENT_OUTCOME"
           echo "action-report: all checks passed"

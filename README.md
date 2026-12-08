@@ -66,7 +66,8 @@ secret ([Stop a secret before it is committed](#stop-a-secret-before-it-is-commi
 - [Stop a secret before it is committed](#stop-a-secret-before-it-is-committed), also [with the pre-commit framework](#with-the-pre-commit-framework)
 - [Stop a secret before a coding agent writes it](#stop-a-secret-before-a-coding-agent-writes-it), and [let a coding agent check its own changes (MCP)](#let-a-coding-agent-check-its-own-changes-mcp)
 - [Configuration and exclusions](#configuration-and-exclusions), and [reducing false positives](#reducing-false-positives-without-losing-coverage)
-- [GitHub Action](#github-action), and [the job summary](#the-job-summary)
+- [GitHub Action](#github-action), [the job summary](#the-job-summary) and
+  [the pull request comment](#a-comment-on-the-pull-request)
 - [Links that leave the scanned folder](#links-that-leave-the-scanned-folder)
 - [What this tool is not](#what-this-tool-is-not)
 - [Privacy](#privacy)
@@ -690,15 +691,57 @@ there on a failed run too, and it uses no token and no extra permission.
 `lang: 'es'` writes it in Spanish, and
 `job-summary: 'false'` leaves it out.
 
+### A comment on the pull request
+
+Not in 0.4.4: it ships in the next release.
+
+With `pr-comment: 'true'`, the action keeps one comment on the pull request with
+the same report and edits it on every push, so whoever reviews the change sees
+it in the conversation. When the findings are gone, the comment turns green; a
+pull request that never had a finding gets no comment. The job needs one more
+permission:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: write
+```
+
+and the action step one more input:
+
+```yaml
+  with:
+    pr-comment: 'true'
+```
+
+What it does in the cases that usually go wrong:
+
+- On a pull request from a fork or from Dependabot, the workflow's token can
+  only read, so there is no comment: a notice says so, and the job summary
+  still has the report.
+- A comment GitHub refuses (no permission, an error, no answer in 30 seconds)
+  is a warning, never a failed step. The comment is written after a failed scan
+  too.
+- On a public repository the comment is public, like the job summary: masked
+  values and file names only.
+- Each scan path gets its own comment, so two uses of the action with different
+  paths do not overwrite each other. The action edits only a comment it wrote
+  itself (`github-actions[bot]`).
+- It lists 50 findings at most, or 10 when long file names would not fit in
+  one comment; the job summary and the SARIF report list the rest.
+
 Inputs: `path` (default `.`), `fail-on-find` (default `true`), `fail-on`
 (`all`, `medium`, `high` or `none`; default `all`), `config` (default: the
 repository's `.secret-scanner.json` when present), `max-file-size` (megabytes;
 default 25), `upload-sarif` (default `true`, via
 `github/codeql-action/upload-sarif`, which needs `security-events: write` and
 Code Scanning on the repo; public repos have it free, private repos need GitHub
-Advanced Security), `job-summary` (default `true`) and `lang` (`en` or `es`;
-default `en`). Outputs: `finding-count`, `sarif-file`, `summary-file` (the
-Markdown report, empty when `job-summary` is `false`).
+Advanced Security), `job-summary` (default `true`), `lang` (`en` or `es`;
+default `en`) and `pr-comment` (default `false`). Outputs: `finding-count`,
+`sarif-file`, `summary-file` (the Markdown report, empty when `job-summary` is
+`false`), `comment-file` (the text of the comment, empty when `pr-comment` is
+`false`) and `comment-url` (the comment this run posted or edited, empty when
+it did not post one).
 
 How I hardened the action:
 
@@ -711,6 +754,10 @@ How I hardened the action:
   they come back on every exit path.
 - Paths in the SARIF report are relative to the repository root (`path: src`
   reports `src/Config.kt`); no absolute path is ever written.
+- For the pull request comment, the token reaches `curl` on its standard input,
+  never on its command line, and no answer from GitHub is printed. A comment
+  address goes to the step outputs only when it is a plain `https` address,
+  with no space and no line break.
 
 To check that the jar you run is the one you expect, pin its SHA-256 in the
 workflow: `java -jar secret-scanner-cli-0.4.4.jar --expect-sha256 <hex> .`

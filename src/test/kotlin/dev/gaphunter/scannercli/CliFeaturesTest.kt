@@ -455,6 +455,27 @@ class CliFeaturesTest {
     }
 
     @Test
+    fun thePullRequestCommentStepCannotFailTheJobOrShowItsToken() {
+        val project = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "action.yml").isFile }
+        val steps = File(project, "action.yml").readText().substringAfter("runs:").split(Regex("""(?m)^    - """)).drop(1)
+        val step = steps.single { it.contains("id: comment") }
+        assertTrue("it runs after a failed scan, and only with a comment to post",
+            step.contains("if: always() && steps.scan.outputs.comment-file != ''"))
+        val script = step.substringAfter("run: |")
+        val exits = Regex("""\bexit\s+(\S+)""").findAll(script).map { it.groupValues[1] }.toList()
+        assertTrue("the step has its own exits", exits.isNotEmpty())
+        assertEquals("every way out of the comment step passes", setOf("0;"), exits.map { if (it.endsWith(";")) it else "$it;" }.toSet())
+        assertFalse("no 'set -e': a failed command must not fail the step", Regex("""set -\w*e""").containsMatchIn(script))
+        assertTrue("the token comes from env", step.contains("COMMENT_TOKEN: \${{ github.token }}"))
+        val uses = script.lines().filter { it.contains("COMMENT_TOKEN") }
+        assertEquals("the token is read in two lines only: the empty check and curl", 2, uses.size)
+        assertTrue("and goes to curl on its standard input",
+            uses.any { it.contains("printf 'header = \"Authorization: Bearer %s\"\\n' \"\$COMMENT_TOKEN\" | curl -sS -K -") })
+        assertFalse("no shell tracing", script.contains("set -x"))
+        assertFalse("the token is never on curl's command line", Regex("""curl[^\n|]*Authorization""").containsMatchIn(script))
+    }
+
+    @Test
     fun everyStoredChecksumNamesItsOwnVersionAndTheActionChecksBeforeRunning() {
         val project = generateSequence(File("").absoluteFile) { it.parentFile }.first { File(it, "action.yml").isFile }
         val sums = File(project, "checksums").listFiles { f -> f.name.endsWith(".jar.sha256") }.orEmpty()

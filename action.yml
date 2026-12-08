@@ -35,9 +35,13 @@ inputs:
     required: false
     default: 'true'
   lang:
-    description: "Language of the job summary: 'en' (default) or 'es'."
+    description: "Language of the job summary and of the pull request comment: 'en' (default) or 'es'."
     required: false
     default: 'en'
+  pr-comment:
+    description: "On pull_request and pull_request_target runs, keep one comment on the pull request with the same report, edited on every push. Needs 'pull-requests: write'. Pull requests from forks and from Dependabot get no comment (their token can only read); a comment that cannot be posted is a warning, never a failed step."
+    required: false
+    default: 'false'
 
 outputs:
   finding-count:
@@ -49,6 +53,12 @@ outputs:
   summary-file:
     description: "Path to the Markdown report added to the job summary; empty when job-summary is 'false'."
     value: ${{ steps.scan.outputs.summary-file }}
+  comment-file:
+    description: "Path to the Markdown text of the pull request comment; empty when pr-comment is 'false'."
+    value: ${{ steps.scan.outputs.comment-file }}
+  comment-url:
+    description: 'Address of the pull request comment this run posted or edited; empty when it did not post one.'
+    value: ${{ steps.comment.outputs.comment-url }}
 
 runs:
   using: 'composite'
@@ -115,6 +125,7 @@ runs:
         MAX_FILE_SIZE: ${{ inputs.max-file-size }}
         JOB_SUMMARY: ${{ inputs.job-summary }}
         SUMMARY_LANG: ${{ inputs.lang }}
+        PR_COMMENT: ${{ inputs.pr-comment }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -eo pipefail
@@ -137,6 +148,11 @@ runs:
         case "$SUMMARY_LANG" in
           en|es) ;;
           *) echo "::error::lang must be 'en' or 'es'"; exit 2 ;;
+        esac
+        case "$(printf '%s' "$PR_COMMENT" | tr '[:upper:]' '[:lower:]')" in
+          true) COMMENT=1 ;;
+          false) COMMENT=0 ;;
+          *) echo "::error::pr-comment must be 'true' or 'false'"; exit 2 ;;
         esac
         ARGS=("$SCAN_PATH" --no-banner)
         if [ -n "$CONFIG_PATH" ]; then ARGS+=(--config "$CONFIG_PATH"); fi
@@ -169,12 +185,18 @@ runs:
         # It goes to a new folder under the runner's temp folder, never into the scanned workspace, so a second
         # use of the action in the same job does not overwrite the first report. A report that cannot be
         # written is a warning: the scan above already decided the result.
+        LEVEL="$FAIL_ON"
+        if [ "$FAIL" = "0" ]; then LEVEL="none"; fi
+        warn_quietly() {
+          resume_commands
+          echo "::warning::$1"
+          STOP_TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          echo "::stop-commands::$STOP_TOKEN"
+        }
         if [ "$SUMMARY" = "1" ]; then
           SRC=0
           SUMMARY_DIR="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/secret-scanner-XXXXXX")" || SRC=$?
           SUMMARY_PATH="$SUMMARY_DIR/summary.md"
-          LEVEL="$FAIL_ON"
-          if [ "$FAIL" = "0" ]; then LEVEL="none"; fi
           if [ "$SRC" -eq 0 ]; then
             java -jar "$JAR" "${ARGS[@]}" --format markdown --lang "$SUMMARY_LANG" --fail-on "$LEVEL" --quiet --out "$SUMMARY_PATH" || SRC=$?
           fi
@@ -182,10 +204,34 @@ runs:
             if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "$SUMMARY_PATH" >> "$GITHUB_STEP_SUMMARY"; fi
             echo "summary-file=$SUMMARY_PATH" >> "$GITHUB_OUTPUT"
           else
-            resume_commands
-            echo "::warning::secret-scanner-cli could not write the job summary (exit code $SRC)"
-            STOP_TOKEN="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
-            echo "::stop-commands::$STOP_TOKEN"
+            warn_quietly "secret-scanner-cli could not write the job summary (exit code $SRC)"
+          fi
+        fi
+        # The pull request comment: the same report, under a hidden marker that names this scan path, so the
+        # next run edits this comment instead of adding one. A comment holds at most 65536 characters: the
+        # report keeps 50 rows, or 10 when 50 do not fit in 60000 bytes, and is left out when neither fits.
+        if [ "$COMMENT" = "1" ]; then
+          CRC=0
+          COMMENT_DIR="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/secret-scanner-XXXXXX")" || CRC=$?
+          COMMENT_PATH="$COMMENT_DIR/comment.md"
+          MARKER="<!-- secret-scanner-cli report $(printf '%s' "$SCAN_PATH" | cksum | cut -d' ' -f1) -->"
+          FITS=0
+          if [ "$CRC" -eq 0 ]; then
+            for ROWS in 50 10; do
+              CRC=0
+              java -jar "$JAR" "${ARGS[@]}" --format markdown --lang "$SUMMARY_LANG" --fail-on "$LEVEL" --max-findings "$ROWS" --quiet --out "$COMMENT_DIR/report.md" || CRC=$?
+              if [ "$CRC" -gt 1 ] || [ ! -s "$COMMENT_DIR/report.md" ]; then break; fi
+              if [ "$(wc -c < "$COMMENT_DIR/report.md")" -le 60000 ]; then FITS=1; break; fi
+            done
+          fi
+          if [ "$FITS" = "1" ]; then
+            { printf '%s\n\n' "$MARKER"; cat "$COMMENT_DIR/report.md"; } > "$COMMENT_PATH"
+            echo "comment-file=$COMMENT_PATH" >> "$GITHUB_OUTPUT"
+            echo "comment-marker=$MARKER" >> "$GITHUB_OUTPUT"
+          elif [ "$CRC" -le 1 ]; then
+            warn_quietly "secret-scanner-cli left out the pull request comment: the report does not fit in one comment. The job summary has it."
+          else
+            warn_quietly "secret-scanner-cli could not write the pull request comment (exit code $CRC)"
           fi
         fi
         if [ "$COUNT" -gt 0 ]; then
@@ -207,6 +253,75 @@ runs:
           echo "::error::secret-scanner-cli stopped with exit code $RC (see the message above)"
           exit "$RC"
         fi
+
+    - name: Comment on the pull request
+      id: comment
+      if: always() && steps.scan.outputs.comment-file != ''
+      shell: bash
+      # Runs after a failed scan step too, since that is when the comment matters most. Nothing here fails the
+      # job: every way it cannot comment ends in a notice or a warning. The token goes to curl on its standard
+      # input, never on its command line, and no response from the API is printed.
+      env:
+        COMMENT_FILE: ${{ steps.scan.outputs.comment-file }}
+        COMMENT_MARKER: ${{ steps.scan.outputs.comment-marker }}
+        FINDING_COUNT: ${{ steps.scan.outputs.finding-count }}
+        COMMENT_TOKEN: ${{ github.token }}
+        API_URL: ${{ github.api_url }}
+      run: |
+        set -o pipefail
+        skip() { echo "::notice::secret-scanner-cli did not comment on the pull request: $1"; exit 0; }
+        warn() { echo "::warning::secret-scanner-cli did not comment on the pull request: $1. The job summary has the report."; exit 0; }
+        case "$GITHUB_EVENT_NAME" in
+          pull_request|pull_request_target) ;;
+          *) skip "it comments only on pull_request and pull_request_target runs" ;;
+        esac
+        PR="$(jq -r '.pull_request.number // empty' "$GITHUB_EVENT_PATH" 2>/dev/null)" || PR=""
+        case "$PR" in ''|*[!0-9]*) warn "the event holds no pull request number" ;; esac
+        HEAD_REPO="$(jq -r '.pull_request.head.repo.full_name // empty' "$GITHUB_EVENT_PATH" 2>/dev/null)" || HEAD_REPO=""
+        if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+          if [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; then skip "on a pull request from a fork, the workflow's token can only read"; fi
+          if [ "$GITHUB_ACTOR" = "dependabot[bot]" ]; then skip "on a Dependabot pull request, the workflow's token can only read"; fi
+        fi
+        if [ -z "$COMMENT_TOKEN" ]; then warn "no token"; fi
+        WORK="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/secret-scanner-XXXXXX")" || warn "no temporary folder"
+        api() {
+          printf 'header = "Authorization: Bearer %s"\n' "$COMMENT_TOKEN" | curl -sS -K - -o "$WORK/response.json" -w '%{http_code}' \
+            --max-time 30 -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$@" 2>/dev/null             | { read -r C; case "$C" in [0-9][0-9][0-9]) echo "$C" ;; *) echo 000 ;; esac; }
+        }
+        BASE="$API_URL/repos/$GITHUB_REPOSITORY"
+        ID=""
+        PAGE=1
+        while [ "$PAGE" -le 30 ]; do
+          CODE="$(api "$BASE/issues/$PR/comments?per_page=100&page=$PAGE")" || CODE="${CODE:-000}"
+          [ "$CODE" = "200" ] || warn "reading its comments answered HTTP $CODE"
+          ID="$(jq -r --arg m "$COMMENT_MARKER" \
+            '[.[] | select(.user.login == "github-actions[bot]" and ((.body // "") | startswith($m)))][0].id // empty' \
+            "$WORK/response.json" 2>/dev/null)" || warn "its comments could not be read"
+          N="$(jq 'length' "$WORK/response.json" 2>/dev/null)" || N=0
+          if [ -n "$ID" ] || [ "$N" -lt 100 ]; then break; fi
+          PAGE=$((PAGE + 1))
+        done
+        case "$ID" in ''|*[!0-9]*) ID="" ;; esac
+        if [ -z "$ID" ] && [ "$FINDING_COUNT" = "0" ]; then skip "no findings, and no earlier comment to update"; fi
+        jq -Rs '{body: .}' "$COMMENT_FILE" > "$WORK/body.json" || warn "the comment could not be prepared"
+        if [ -n "$ID" ]; then
+          CODE="$(api -X PATCH -H 'Content-Type: application/json' --data-binary "@$WORK/body.json" "$BASE/issues/comments/$ID")" || CODE="${CODE:-000}"
+          WANT=200
+        else
+          CODE="$(api -X POST -H 'Content-Type: application/json' --data-binary "@$WORK/body.json" "$BASE/issues/$PR/comments")" || CODE="${CODE:-000}"
+          WANT=201
+        fi
+        if [ "$CODE" != "$WANT" ]; then
+          if [ "$CODE" = "403" ]; then warn "GitHub refused it (HTTP 403); the workflow needs 'permissions: pull-requests: write'"; fi
+          warn "GitHub answered HTTP $CODE"
+        fi
+        # Only an https address of printable characters, no space and no line break, goes to the output file.
+        URL="$(jq -r '.html_url | strings' "$WORK/response.json" 2>/dev/null)" || URL=""
+        case "$URL" in https://?*) ;; *) URL="" ;; esac
+        # Count what is left rather than test it for emptiness: $(...) drops trailing line breaks.
+        if [ "$(printf '%s' "$URL" | LC_ALL=C tr -d '!-~' | wc -c)" -ne 0 ]; then URL=""; fi
+        if [ -n "$URL" ]; then echo "comment-url=$URL" >> "$GITHUB_OUTPUT"; fi
+        if [ -n "$ID" ]; then echo "secret-scanner-cli: updated the pull request comment"; else echo "secret-scanner-cli: commented on the pull request"; fi
 
     - name: Upload SARIF to Code Scanning
       if: always() && inputs.upload-sarif == 'true'
