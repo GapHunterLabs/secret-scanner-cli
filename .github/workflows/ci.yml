@@ -200,11 +200,14 @@ jobs:
             [ -s "$f" ] || fail "no report at '$f'"
             grep -q 'AKIA[.][.][.]P8WZ' "$f" || fail "the masked value is missing from $f"
             if grep -q "$FULL" "$f"; then fail "the full key is in $f"; fi
-            grep -q '<https://docs[.]aws[.]amazon[.]com/' "$f" || fail "the revocation link is missing from $f"
+            grep -q '](<https://docs[.]aws[.]amazon[.]com/' "$f" || fail "the revocation link is missing from $f"
+            if grep -q '(s)' "$f"; then fail "a count with '(s)' is left in $f"; fi
           done
           grep -q '1 posible secreto para revisar' "$ES_FILE" || fail "the Spanish report-only status is missing"
           grep -q 'Esta revisión solo informa' "$ES_FILE" || fail "the Spanish report-only line is missing"
           grep -q '1 possible secret needs action' "$EN_FILE" || fail "the English failing status is missing"
+          head -n1 "$EN_FILE" | grep -qx '> \[!CAUTION\]' || fail "the English failing report does not open with a CAUTION alert"
+          head -n1 "$ES_FILE" | grep -qx '> \[!WARNING\]' || fail "the Spanish report-only report does not open with a WARNING alert"
           [ "$EN_OUTCOME" = "failure" ] || fail "fail-on high with a high finding should fail the step, got $EN_OUTCOME"
           [ -z "$OFF_FILE" ] || fail "job-summary false still wrote '$OFF_FILE'"
           [ "$BADLANG_OUTCOME" = "failure" ] || fail "lang 'fr' should fail the step, got $BADLANG_OUTCOME"

@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The Markdown report (job summary and pull request comment) reads better, on GitHub and in the notification
+  email.** The status and the sentence under it sit in a GitHub alert box: red (`CAUTION`) when a finding is at the
+  `--fail-on` level, yellow (`WARNING`) when the findings are below it. Counts use the singular or the plural
+  ("1 possible secret in 1 file", never "1 file(s)"), and the threshold reads as one plain sentence ("It meets the
+  failure threshold `all`."). The provider's page is a named link ("AWS guide") instead of a long address that a narrow
+  email breaks in two. The warning that deleting a value does not undo the leak appears once: at the end only when a
+  rule's first step does not already say it. The line column is no longer right-aligned, which left the line number
+  touching the rule name in the email. The scanned path is shown as code, so nothing in a folder name can become a
+  link, a mention or emphasis.
+- **Two lines from the console now in the Markdown and HTML reports:** what to do when a value is only a test value or
+  an example (an obvious placeholder such as `REPLACE_ME` or `${API_KEY}`, or the path in `.scannerignore`), and the
+  `--explain` command that prints every step for a rule.
+
 ## 0.5.0
 
 ### Added

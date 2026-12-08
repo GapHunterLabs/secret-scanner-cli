@@ -45,34 +45,70 @@ class OwnerReportTest {
     fun noFindingsIsGreenWithNoTableAndNoRotationAdvice() {
         val md = render(emptyList(), Severity.HIGH, "high")
         assertTrue(md, md.startsWith("## $green No secrets found"))
-        assertTrue(md.contains("found no credentials in 12 file(s)."))
+        assertTrue(md.contains("The scan of `my-repo` found no credentials in 12 files."))
         assertFalse(md.contains("### "))
+        assertFalse(md.contains("[!"))
         assertFalse(md.contains("Git history"))
-        assertTrue(md.contains("secret-scanner-cli $VERSION, 12 file(s) in 0.34 s."))
+        assertFalse(md.contains("Not a secret?"))
+        assertFalse(md.contains("--explain"))
+        assertTrue(md.contains("secret-scanner-cli $VERSION, 12 files in 0.34 s."))
+        val one = render(emptyList(), Severity.HIGH, "high", view = View(stats = ScanStats().apply { filesScanned = 1; durationMs = 5 }))
+        assertTrue(one, one.contains("found no credentials in 1 file.") && one.contains(", 1 file in 0.01 s."))
+        val none = render(emptyList(), Severity.HIGH, "high", view = View())
+        assertTrue(none, none.contains("found no credentials.") && none.contains("secret-scanner-cli $VERSION."))
     }
 
     @Test
     fun theStatusFollowsTheFailOnLevel() {
         val both = listOf(aws(), generic())
+        val caution = "> [!CAUTION]\n> ### $red "
+        val warning = "> [!WARNING]\n> ### $yellow "
         val cases = listOf(
-            Triple(Severity.MEDIUM, "all", "## $red 2 possible secrets need action"),
-            Triple(Severity.MEDIUM, "medium", "## $red 2 possible secrets need action"),
-            Triple(Severity.HIGH, "high", "## $red 2 possible secrets need action"),
-            Triple(null, "none", "## $yellow 2 possible secrets to review"),
+            Triple(Severity.MEDIUM, "all", "${caution}2 possible secrets need action"),
+            Triple(Severity.MEDIUM, "medium", "${caution}2 possible secrets need action"),
+            Triple(Severity.HIGH, "high", "${caution}2 possible secrets need action"),
+            Triple(null, "none", "${warning}2 possible secrets to review"),
         )
         for ((threshold, level, head) in cases) assertTrue(level, render(both, threshold, level).startsWith(head))
-        assertTrue(render(both, Severity.HIGH, "high").contains("1 of them is at the level that fails this check (`high`)."))
-        assertTrue(render(both, Severity.MEDIUM, "all").contains("2 of them are at the level"))
-        assertTrue(render(both, null, "none").contains("This check only reports"))
+        // The status, the counts and the threshold stay inside the alert, in one quoted paragraph.
+        assertTrue(render(both, Severity.HIGH, "high").contains(
+            "\n>\n> The scan of `my-repo` found 2 possible secrets in 2 files. 1 meets the failure threshold `high`.\n\n- **High:**"))
+        assertTrue(render(both, Severity.MEDIUM, "all").contains("All of them meet the failure threshold `all`."))
+        assertTrue(render(listOf(aws(), aws(line = 2), generic()), Severity.HIGH, "high").contains(". 2 meet the failure threshold `high`."))
+        assertTrue(render(listOf(aws()), Severity.HIGH, "high").contains("found 1 possible secret in 1 file. It meets the failure threshold `high`."))
+        assertTrue(render(both, null, "none").contains("2 files. This check only reports"))
         val onlyMedium = render(listOf(generic()), Severity.HIGH, "high")
-        assertTrue(onlyMedium, onlyMedium.startsWith("## $yellow 1 possible secret to review"))
-        assertTrue(onlyMedium.contains("None of them is at the level that fails this check (`high`)"))
+        assertTrue(onlyMedium, onlyMedium.startsWith("${warning}1 possible secret to review"))
+        assertTrue(onlyMedium.contains("It is below the failure threshold `high`; review it anyway."))
+        assertTrue(render(listOf(generic(), generic("b.yml")), Severity.HIGH, "high")
+            .contains("All of them are below the failure threshold `high`; review them anyway."))
+        for (old in listOf("(s)", "of them is", "of them are", "the level that fails", "|---:|")) {
+            for (md in listOf(render(both, Severity.HIGH, "high"), onlyMedium, render(listOf(aws()), Severity.MEDIUM, "all"))) {
+                assertFalse(old, md.contains(old))
+            }
+        }
+    }
+
+    @Test
+    fun theScannedPathIsCodeThatNothingInsideCanClose() {
+        assertEquals("`.`", markdownCode("."))
+        assertEquals("``a`b``", markdownCode("a`b"))
+        assertEquals("```` a```b` ````", markdownCode("a```b`"))
+        assertEquals("`` `x ``", markdownCode("`x"))
+        assertEquals("`  a  `", markdownCode(" a "))
+        assertEquals("` a`", markdownCode(" a"))
+        assertEquals("` `", markdownCode(" "))
+        assertEquals("`  `", markdownCode("  "))
+        assertEquals("", markdownCode(""))
+        val md = OwnerReport.render(listOf(aws()), "a`b @octocat [l](x)", Severity.HIGH, "high", Lang.EN, View())
+        assertTrue(md, md.contains("The scan of ``a`b @octocat [l](x)`` found"))
+        assertTrue(OwnerReport.render(emptyList(), "", Severity.HIGH, "high", Lang.EN, View()).contains("The scan of  found no credentials."))
     }
 
     @Test
     fun countsBySeverityListOnlyTheSeveritiesFound() {
         val md = render(listOf(aws(line = 1), aws(line = 2), generic()), Severity.HIGH, "high")
-        assertTrue(md.contains("found 3 possible secret(s) in 2 file(s)"))
+        assertTrue(md.contains("found 3 possible secrets in 2 files."))
         assertTrue(md.contains("- **High:** 2 (the exact format"))
         assertTrue(md.contains("- **Medium:** 1 (a random-looking value"))
         assertFalse(render(listOf(aws()), Severity.HIGH, "high").contains("**Medium:**"))
@@ -83,12 +119,83 @@ class OwnerReportTest {
     @Test
     fun eachRuleIsListedOnceHighFirstWithItsPlacesAndRevocationLink() {
         val md = render(listOf(generic(), aws(line = 1), aws(file = "b.env", line = 7)), Severity.HIGH, "high")
-        val section = md.substringAfter("### What to do first").substringBefore("### Findings").trim().lines()
+        val section = md.substringAfter("### What to do first").substringBefore("**Not a secret?**").trim().lines()
         assertEquals(2, section.size)
         assertTrue(section[0], section[0].startsWith("1. **An AWS access key ID") && section[0].contains("(`AWS_ACCESS_KEY`, 2 places)."))
         assertTrue(section[0], section[0].contains("Revoke or rotate it in AWS now."))
-        assertTrue(section[0], section[0].endsWith("<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html>"))
+        assertTrue(section[0], section[0].endsWith(
+            "How to do it: [AWS guide](<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_credentials_access-keys.html>)."))
         assertTrue(section[1], section[1].startsWith("2. **") && section[1].contains("(`GENERIC_HIGH_ENTROPY`, 1 place)."))
+        assertFalse(section[1], section[1].contains("]("))
+        // No address is left as visible text, where a narrow email would break it in two.
+        assertFalse(md, Regex("""(?<!\(<)https://""").containsMatchIn(md))
+        assertTrue(md.contains("\n\n**Not a secret?** If it is a test value or an example, replace it with an obvious placeholder " +
+            "(`REPLACE_ME`, `\${API_KEY}`) or add its path to `.scannerignore`.\n\n### Findings"))
+    }
+
+    @Test
+    fun everyProviderLinkOfTheCatalogBecomesALinkWithTheProviderName() {
+        for (rule in RemediationCatalog.RULE_IDS) {
+            val url = RemediationCatalog.of(rule, Lang.EN)!!.docsUrl ?: continue
+            val hit = ScanHit("a.env", 1, 1, rule, "d", Severity.HIGH, secretLength = 20, secretHead = "abcdefgh", secretTail = "wxyz")
+            val provider = RemediationCatalog.provider(rule)
+            val en = render(listOf(hit), Severity.HIGH, "high")
+            val es = render(listOf(hit), Severity.HIGH, "high", Lang.ES)
+            val enLabel = if (provider == null) "the provider's guide" else "$provider guide"
+            val esLabel = if (provider == null) "guía del proveedor" else "guía de $provider"
+            assertTrue("$rule\n$en", en.contains("How to do it: [$enLabel](<$url>)."))
+            assertTrue("$rule\n$es", es.contains("Cómo hacerlo: [$esLabel](<$url>)."))
+        }
+    }
+
+    @Test
+    fun onlyAnHttpsAddressThatCannotEndTheLinkEarlyBecomesALink() {
+        assertEquals("https://a.example/x_(y)", OwnerReport.safeUrl("https://a.example/x_(y)"))
+        for (bad in listOf(null, "", "http://a.example/x", "javascript:alert(1)", "HTTPS://a.example", "https://a.example/x>y",
+            "https://a.example/<x", "https://a.example/x y", "https://a.example/x\ty", "https://a.example/\"x", "https://a.example/'x",
+            "https://a.example/`x", " https://a.example/x")) {
+            assertEquals(bad.toString(), null, OwnerReport.safeUrl(bad))
+        }
+    }
+
+    @Test
+    fun theGitHistoryWarningAppearsOnceAndOnlyWhenAStepDoesNotSayIt() {
+        fun hit(rule: String) = ScanHit("a.env", 1, 1, rule, "d", Severity.HIGH, secretLength = 20, secretHead = "abcdefgh", secretTail = "wxyz")
+        val closing = "If a value is real, deleting it from the file does not undo the leak"
+        val awsOnly = render(listOf(aws()), Severity.HIGH, "high")
+        assertEquals(awsOnly, 1, Regex("Git history").findAll(awsOnly).count())
+        assertFalse(awsOnly.contains(closing))
+        val jwt = render(listOf(hit("JWT")), Severity.HIGH, "high")
+        assertEquals(jwt, 1, Regex("Git history").findAll(jwt).count())
+        assertTrue(jwt.contains(closing))
+        assertTrue(render(listOf(aws(), hit("JWT")), Severity.HIGH, "high").contains(closing))
+        val odd = ScanHit("x.txt", 1, 1, "NOT_A_RULE", "d", Severity.HIGH, secretLength = 20, secretHead = "abcdefgh", secretTail = "wxyz")
+        assertTrue(render(listOf(odd), Severity.HIGH, "high").contains(closing))
+        val es = render(listOf(aws(), generic()), Severity.HIGH, "high", Lang.ES)
+        assertEquals(es, 2, Regex("historial de Git").findAll(es).count())
+        assertFalse(es.contains("Si un valor es real"))
+        assertTrue(render(listOf(hit("JWT")), Severity.HIGH, "high", Lang.ES).contains("Si un valor es real"))
+    }
+
+    @Test
+    fun englishAndSpanishAgreeOnWhichFirstStepsMentionGitHistory() {
+        val covered = RemediationCatalog.RULE_IDS.filter { RemediationCatalog.firstStepCoversHistory(it, Lang.EN) }
+        assertEquals(covered, RemediationCatalog.RULE_IDS.filter { RemediationCatalog.firstStepCoversHistory(it, Lang.ES) })
+        assertTrue(covered.toString(), "AWS_ACCESS_KEY" in covered && SecretDetector.GENERIC_KIND in covered)
+        assertFalse("JWT" in covered)
+        assertFalse(RemediationCatalog.firstStepCoversHistory("NOT_A_RULE", Lang.EN))
+    }
+
+    @Test
+    fun theExplainHintNamesTheFirstRuleTheCatalogKnows() {
+        val md = render(listOf(generic(), aws()), Severity.HIGH, "high")
+        assertTrue(md.contains("\nEvery step for a rule, on your machine: `java -jar secret-scanner-cli-$VERSION.jar --explain AWS_ACCESS_KEY`\n"))
+        assertEquals(1, Regex("--explain").findAll(md).count())
+        val odd = ScanHit("x.txt", 1, 1, "NOT_A_RULE", "d", Severity.HIGH, secretLength = 20, secretHead = "abcdefgh", secretTail = "wxyz")
+        assertFalse(render(listOf(odd), Severity.HIGH, "high").contains("--explain"))
+        assertTrue(render(listOf(odd, generic()), Severity.HIGH, "high").contains("--explain ${SecretDetector.GENERIC_KIND}`"))
+        assertTrue(render(listOf(aws()), Severity.HIGH, "high", Lang.ES)
+            .contains("Todos los pasos de una regla, en tu equipo: `java -jar secret-scanner-cli-$VERSION.jar --explain AWS_ACCESS_KEY`"))
     }
 
     @Test
@@ -105,6 +212,8 @@ class OwnerReportTest {
         val md = render(listOf(generic(), aws(file = "tests/fixture.env", testPath = true)), Severity.HIGH, "high")
         val r = rows(md)
         assertEquals(2, r.size)
+        // Every column left-aligned: a right-aligned line number touched the rule next to it in a notification email.
+        assertTrue(md.contains("| File | Line | Rule | Severity | Value (masked) |\n|---|---|---|---|---|\n"))
         assertEquals("| tests/fixture.env (test or example) | 1 | `AWS_ACCESS_KEY` | High | AKIA...P8WZ |", r[0])
         assertEquals("| config.yml | 4 | `GENERIC_HIGH_ENTROPY` | Medium | q7Lm...3Nb6 |", r[1])
         assertFalse(md.contains("AKIAQ7LM"))
@@ -134,14 +243,21 @@ class OwnerReportTest {
         val nl = Char(10).toString()
         val evil = "a|b<script>x</script>`c`[l](javascript:x)#h*_~$nl| x | y |.env"
         val hit = ScanHit(evil, 3, 1, "AWS_ACCESS_KEY", "d", Severity.HIGH, secretLength = 20, secretHead = "ab|<i>", secretTail = "|]`*")
-        val md = OwnerReport.render(listOf(hit), "dir<img src=x>|$nl# Owned", Severity.HIGH, "high", Lang.EN, View())
+        val full = OwnerReport.render(listOf(hit), "dir<img src=x>|$nl# Owned", Severity.HIGH, "high", Lang.EN, View())
+        // The scanned path is a code span, where Markdown reads no HTML; checked whole, then left out of the checks below.
+        val path = "`dir<img src=x>|\\u000a# Owned`"
+        assertTrue(full, full.contains("The scan of $path found"))
+        // The report's own link to the provider's page, also left out: the checks below look for any other.
+        val ownLink = "[AWS guide](<${RemediationCatalog.of("AWS_ACCESS_KEY", Lang.EN)!!.docsUrl}>)"
+        assertTrue(full, full.contains(ownLink))
+        val md = full.replace(path, "PATH").replace(ownLink, "LINK")
         val r = rows(md)
         assertEquals(md, 1, r.size)
         assertEquals(r[0], 6, columns(r[0]))
         for (raw in listOf("<script>", "$nl# Owned", "$nl| x |")) assertFalse(raw, md.contains(raw))
         assertFalse("a link survived", Regex("""(?<!\\)]\(""").containsMatchIn(md))
-        // Every `<` Markdown would read as HTML is escaped; the only bare ones open the report's own https autolinks.
-        val bare = Regex("""(?<!\\)<(?!https://)""").findAll(md).map { md.substring(it.range.first, minOf(md.length, it.range.first + 12)) }.toList()
+        // Every other `<` Markdown would read as HTML is escaped.
+        val bare = Regex("""(?<!\\)<""").findAll(md).map { md.substring(it.range.first, minOf(md.length, it.range.first + 12)) }.toList()
         assertEquals(md, emptyList<String>(), bare)
         assertTrue(r[0], r[0].contains("\\<script\\>") && r[0].contains("\\[l\\]"))
         assertTrue(r[0], r[0].contains("\\\\u000a"))
@@ -153,14 +269,25 @@ class OwnerReportTest {
     @Test
     fun spanishCoversTheStatusTheTableAndTheAdvice() {
         val md = render(listOf(aws(), generic()), Severity.HIGH, "high", Lang.ES)
-        assertTrue(md, md.startsWith("## $red 2 posibles secretos requieren acción"))
-        for (text in listOf("encontró 2 posible(s) secreto(s) en 2 archivo(s)", "- **Alta:** 1", "- **Media:** 1",
+        assertTrue(md, md.startsWith("> [!CAUTION]\n> ### $red 2 posibles secretos requieren acción"))
+        for (text in listOf("encontró 2 posibles secretos en 2 archivos.", "- **Alta:** 1", "- **Media:** 1",
             "### Qué hacer primero", "| Archivo | Línea | Regla | Severidad | Valor (enmascarado) |", "| Alta |",
-            "queda en el historial de Git", "nunca contiene un secreto completo")) {
+            "queda en el historial de Git", "nunca contiene un secreto completo", "Cómo hacerlo: [guía de AWS](<https://",
+            "**¿No es un secreto?** Si es un valor de prueba o de ejemplo", "12 archivos en 0.34 s.")) {
             assertTrue(text, md.contains(text))
         }
-        assertTrue(md.contains("1 está en el nivel que hace fallar esta revisión (`high`)."))
-        assertTrue(render(emptyList(), null, "none", Lang.ES).startsWith("## $green No se encontraron secretos"))
+        assertTrue(md.contains("1 alcanza el umbral de fallo `high`."))
+        assertTrue(render(listOf(aws()), Severity.HIGH, "high", Lang.ES).contains("encontró 1 posible secreto en 1 archivo. Alcanza el umbral de fallo `high`."))
+        assertTrue(render(listOf(aws(), aws(line = 2)), Severity.HIGH, "high", Lang.ES).contains("Todos alcanzan el umbral de fallo `high`."))
+        assertTrue(render(listOf(aws(), aws(line = 2), generic()), Severity.HIGH, "high", Lang.ES).contains(". 2 alcanzan el umbral de fallo `high`."))
+        assertTrue(render(listOf(generic()), Severity.HIGH, "high", Lang.ES).contains("Está por debajo del umbral de fallo `high`; revísalo igual."))
+        assertTrue(render(listOf(generic(), generic("b.yml")), Severity.HIGH, "high", Lang.ES)
+            .contains("Todos están por debajo del umbral de fallo `high`; revísalos igual."))
+        assertTrue(render(listOf(generic()), Severity.HIGH, "high", Lang.ES).startsWith("> [!WARNING]\n> ### $yellow 1 posible secreto para revisar"))
+        for (old in listOf("(s)", "está en el nivel", "Ninguno está")) assertFalse(old, md.contains(old))
+        val clear = render(emptyList(), null, "none", Lang.ES)
+        assertTrue(clear.startsWith("## $green No se encontraron secretos"))
+        assertTrue(clear, clear.contains("no encontró credenciales en 12 archivos.") && clear.contains("12 archivos en 0.34 s."))
     }
 
     // ---- the CLI ----
@@ -176,7 +303,7 @@ class OwnerReportTest {
                 assertFalse("$kind leaks", all.stdout.contains(pair.second))
                 assertTrue("$kind missing", all.stdout.contains("`$kind`"))
             }
-            assertTrue(all.stdout.startsWith("## $red"))
+            assertTrue(all.stdout, all.stdout.startsWith("> [!CAUTION]\n> ### $red"))
             assertEquals(0, runCli(dir.path, "--format", "markdown", "--no-fail").exitCode)
 
             val out = File(dir.parentFile, dir.name + "-report.md")
@@ -184,7 +311,7 @@ class OwnerReportTest {
                 val es = runCli(dir.path, "--format", "markdown", "--lang", "es", "--fail-on", "high", "--out", out.path, "--quiet")
                 assertEquals(es.stderr, 1, es.exitCode)
                 assertEquals("", es.stdout)
-                assertTrue(out.readText().startsWith("## $red"))
+                assertTrue(out.readText().startsWith("> [!CAUTION]\n> ### $red"))
                 assertTrue(out.readText().contains("requieren acción"))
             } finally {
                 out.delete()
