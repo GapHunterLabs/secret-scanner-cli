@@ -8,7 +8,10 @@ import kotlin.system.exitProcess
 
 internal const val VERSION = "0.4.4"
 
-private val FORMATS = listOf("text", "sarif", "json", "markdown")
+private val FORMATS = listOf("text", "sarif", "json", "markdown", "html")
+
+/** The reports in plain language, written to be passed on: masked values only, in the language of --lang. */
+private val OWNER_FORMATS = setOf("markdown", "html")
 
 private data class Args(
     val paths: List<File>,
@@ -174,6 +177,7 @@ private fun execute(rawArgs: Array<String>, io: Io, workingDir: File, input: jav
         "sarif" -> renderSarif(hits, "", view)
         "json" -> renderJson(hits, view)
         "markdown" -> OwnerReport.render(hits, label, threshold, failOn, args.lang ?: Lang.EN, view)
+        "html" -> OwnerReport.renderHtml(hits, label, threshold, failOn, args.lang ?: Lang.EN, view)
         else -> if (args.staged) renderStaged(hits, threshold, args.lang ?: Lang.EN, view, explainCommand()) else renderText(hits, label, view)
     }
 
@@ -584,11 +588,11 @@ private fun parseArgs(rawArgs: Array<String>, io: Io): Args? {
     }
     val format = single["--format"] ?: "text"
     if (format !in FORMATS) usageError(io, "unknown --format '$format' (expected ${FORMATS.joinToString("|")})")
-    if (lang != null && !staged && "--install-hook" !in switches && "--agent-hook" !in single && "--mcp" !in switches && format != "markdown") {
-        usageError(io, "--lang applies only to --explain, --staged, --install-hook, --agent-hook, --mcp and --format markdown")
+    if (lang != null && !staged && "--install-hook" !in switches && "--agent-hook" !in single && "--mcp" !in switches && format !in OWNER_FORMATS) {
+        usageError(io, "--lang applies only to --explain, --staged, --install-hook, --agent-hook, --mcp, --format markdown and --format html")
     }
-    // The Markdown report is written to be passed on (a job summary, a comment, an email): it never shows more than the masked view.
-    if (format == "markdown" && "--reveal" in single) usageError(io, "--reveal does not apply to --format markdown, which only ever shows masked values")
+    // These reports are written to be passed on (a job summary, a comment, an email): they never show more than the masked view.
+    if (format in OWNER_FORMATS && "--reveal" in single) usageError(io, "--reveal does not apply to --format $format, which only ever shows masked values")
     val failOn = single["--fail-on"]?.also {
         if (it !in Config.FAIL_ON_VALUES) usageError(io, "unknown --fail-on '$it' (expected ${Config.FAIL_ON_VALUES.joinToString("|")})")
     }
@@ -736,8 +740,9 @@ private fun printHelp(stream: PrintStream) {
         Usage: secret-scanner-cli [path...] [options]
 
           path...             Directories and/or files to scan (default: current directory)
-          --format <fmt>      Output format: text (default), sarif, json or markdown
-                              (a plain-language report with masked values only)
+          --format <fmt>      Output format: text (default), sarif, json, markdown or
+                              html (markdown and html: a plain-language report with
+                              masked values only; html is one page to send or print)
           --out <file>        Write the report to a file instead of stdout
           --fail-on <level>   Exit 1 only for findings at this severity or above:
                               all (default), medium, high, or none
@@ -775,7 +780,7 @@ private fun printHelp(stream: PrintStream) {
                               one). Tools: scan_changes (the secrets that uncommitted
                               changes add, masked) and explain_rule
           --lang <code>       Language of --explain, --staged, the hook, --agent-hook,
-                              --mcp and --format markdown: en (default) or es
+                              --mcp, --format markdown and html: en (default) or es
           --self-sha256       Print the SHA-256 of this jar or executable and exit
           --expect-sha256 <hex>
                               Refuse to scan (exit 2) unless this jar or executable

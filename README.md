@@ -169,8 +169,9 @@ and Windows still treat the executables as described above.
 java -jar secret-scanner-cli-0.4.4.jar [path...] [options]
 
   path...             Directories and/or files to scan (default: current directory)
-  --format <fmt>      Output format: text (default), sarif, json or markdown
-                      (a plain-language report with masked values only)
+  --format <fmt>      Output format: text (default), sarif, json, markdown or
+                      html (markdown and html: a plain-language report with
+                      masked values only; html is one page to send or print)
   --out <file>        Write the report to a file instead of stdout
   --fail-on <level>   Exit 1 only for findings at this severity or above:
                       all (default), medium, high, or none
@@ -202,7 +203,7 @@ java -jar secret-scanner-cli-0.4.4.jar [path...] [options]
                       Run as a Claude Code PreToolUse hook on Write and Edit
   --mcp [folder]      Run as an MCP server on stdin and stdout
   --lang <code>       Language of --explain, --staged, the hook, --agent-hook,
-                      --mcp and --format markdown: en (default) or es
+                      --mcp, --format markdown and html: en (default) or es
   --self-sha256       Print the SHA-256 of this jar or executable and exit
   --expect-sha256 <hex>
                       Refuse to scan (exit 2) unless this jar or executable
@@ -240,14 +241,16 @@ terminal or a CI log.
 | `sarif` | stdout (or `--out`); the summary goes to stderr | SARIF 2.1.0: rule metadata with `security-severity` and, for each rule, the fix from `--explain` (`help` in text and Markdown, and `helpUri`, the provider's page on revoking that credential, when there is one), `error`/`warning` level per finding, start and end column (`columnKind: utf16CodeUnits`), a stable `partialFingerprints` entry, and the run's numbers in `runs[0].properties` | GitHub Code Scanning and other security dashboards |
 | `json` | stdout (or `--out`); the summary goes to stderr | `tool` (name, version, jar SHA-256), `summary` (counts by rule and severity, files scanned and skipped, duration) and `findings` (path, line, columns, rule, severity, masked value, fingerprint, tags) | Scripts and other automation |
 | `markdown` | stdout (or `--out`); the summary goes to stderr | A report in plain language: a status line (red when a finding is at the `--fail-on` level, yellow when there are findings below it, green when there are none), the counts by severity, what to rotate first for each rule with the provider's revocation page, and a table of findings with masked values. The first 100 findings by default (`--max-findings` changes it); `--lang es` writes it in Spanish | A GitHub job summary or comment, or a report for whoever decides what happens next |
+| `html` | `--out report.html` (or stdout); the summary goes to stderr | The same report as `markdown`, as a single HTML file with its own style and print style, and the date and time it was written (UTC). Every finding by default (`--max-findings` limits it); `--lang es` writes it in Spanish. The page loads nothing: no script, image, font or stylesheet from anywhere, and a Content-Security-Policy blocks them as well. It shows the scanned path as you typed it, so scan a relative path (`.`) when the report leaves your machine | A report to send by email or attach to an audit, for someone who does not use GitHub |
 
 No format ever contains a complete secret. By default each secret is shown
 as its first 4 and last 4 characters (`abcd...wxyz`) when it has 16 or more,
 its first 2 when it has 8 to 15, and nothing below that. `--reveal <N>` shows
 the first N characters (at most 64) when you need to tell two keys apart; the
-Markdown report refuses it, since it is written to be passed on. A file name
-goes into the Markdown report escaped, so it cannot add a link, HTML, a table
-column or a line break.
+Markdown and HTML reports refuse it, since they are written to be passed on. A
+file name goes into the Markdown report escaped, so it cannot add a link, HTML,
+a table column or a line break, and into the HTML report escaped as text, so it
+cannot add an element, an attribute or a script.
 
 The SARIF fingerprint is built from the rule, the path, a SHA-256 of the
 secret and which occurrence of that secret in that file it is. It has no line
