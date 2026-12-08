@@ -228,6 +228,26 @@ internal fun markdownText(plain: String): String {
     return sb.toString()
 }
 
+/**
+ * Plain text as HTML text or a double- or single-quoted attribute value: `&`, `<`, `>`, `"` and `'` become
+ * references. Control and direction characters are not handled here: text from a repository goes through
+ * [consoleSafe] first.
+ */
+internal fun htmlText(plain: String): String {
+    val sb = StringBuilder(plain.length + 16)
+    for (c in plain) {
+        when (c) {
+            '&' -> sb.append("&amp;")
+            '<' -> sb.append("&lt;")
+            '>' -> sb.append("&gt;")
+            '"' -> sb.append("&quot;")
+            '\'' -> sb.append("&#39;")
+            else -> sb.append(c)
+        }
+    }
+    return sb.toString()
+}
+
 internal fun renderSarif(hits: List<ScanHit>, uriPrefix: String = "", view: View = View()): String {
     val list = shown(hits, view)
     val fp = fingerprints(hits, uriPrefix)

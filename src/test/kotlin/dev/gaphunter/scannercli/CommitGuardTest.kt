@@ -252,7 +252,7 @@ class CommitGuardTest {
             listOf("--staged", "src") to "takes no path",
             listOf("--staged", "--dry-run") to "--dry-run does not apply to --staged",
             listOf("--staged", "--follow-external-links") to "does not apply to --staged",
-            listOf("--lang", "es", ".") to "--lang applies only to --explain, --staged, --install-hook, --agent-hook, --mcp and --format markdown",
+            listOf("--lang", "es", ".") to "--lang applies only to --explain, --staged, --install-hook, --agent-hook, --mcp, --format markdown and --format html",
         )) {
             val r = cli(*args.toTypedArray())
             assertEquals(args.toString(), 2, r.exitCode)

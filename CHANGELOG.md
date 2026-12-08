@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`--format html`: the same plain-language report as one page to send or print.** The status, the counts by
+  severity, what to rotate first with the provider's revocation page, every finding with masked values only (or the
+  first `--max-findings`), and the date and time it was written. `--lang es` writes it in Spanish and `--reveal` is
+  refused. File names and the scanned path go in escaped as text, and the page loads nothing: no script, image, font
+  or stylesheet, with a Content-Security-Policy that blocks them too. The Markdown report and the HTML page are built
+  from the same content, so they cannot disagree.
+
 - **A comment on the pull request, from the Action (`pr-comment: 'true'`).** The same plain-language report, kept in one
   comment that each push edits; it turns green when the findings are gone, and a pull request without findings gets
   none. It needs `pull-requests: write`. Pull requests from forks and from Dependabot, whose token can only read, get
