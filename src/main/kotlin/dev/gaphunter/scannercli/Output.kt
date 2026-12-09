@@ -233,7 +233,7 @@ internal fun markdownText(plain: String): String {
  * HTML, link, emphasis or mention), so the only way out is a run of backticks as long as the fence: the fence is one
  * longer than the longest run in [plain]. A space goes inside each end when [plain] starts or ends with a backtick, or
  * starts and ends with a space, since Markdown takes one space off each end in those cases. Not for a table cell,
- * where `|` still splits columns. Empty text has no code span: it comes back empty.
+ * where `|` still splits columns: use [markdownCodeCell]. Empty text has no code span: it comes back empty.
  */
 internal fun markdownCode(plain: String): String {
     if (plain.isEmpty()) return ""
@@ -244,6 +244,14 @@ internal fun markdownCode(plain: String): String {
     val space = if (pad) " " else ""
     return fence + space + plain + space + fence
 }
+
+/**
+ * [markdownCode] for a cell of a GitHub table. Text from a repository (a file name, a masked value) goes in a code
+ * span because escaping is not enough there: GitHub still turns `\@name` into a mention that notifies that person or
+ * team, and `\#1` into a link to issue 1. Each `|` is written `\|`, which the table reads as a `|` inside the cell, a
+ * code span included, also right after a `\`. Empty text comes back empty.
+ */
+internal fun markdownCodeCell(plain: String): String = markdownCode(plain).replace("|", "\\|")
 
 /**
  * Plain text as HTML text or a double- or single-quoted attribute value: `&`, `<`, `>`, `"` and `'` become

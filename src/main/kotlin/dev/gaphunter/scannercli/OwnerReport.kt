@@ -115,9 +115,11 @@ internal object OwnerReport {
             out += "|---|---|---|---|---|"
             for (h in c.rows) {
                 val tag = if (h.testPath) " ${t.testTag}" else ""
-                val masked = Mask.masked(h).ifEmpty { t.hidden }
-                out += "| ${markdownText(consoleSafe(h.file))}$tag | ${h.line} | `${h.kind}` | ${t.severityName(h.severity)} | " +
-                    "${markdownText(consoleSafe(masked))} |"
+                // The file name and the masked value come from the repository: a code span, so a name like
+                // "@someone notes.txt" or "notes #1.txt" is not a mention or an issue link in the comment.
+                val masked = markdownCodeCell(consoleSafe(Mask.masked(h))).ifEmpty { markdownText(t.hidden) }
+                out += "| ${markdownCodeCell(consoleSafe(h.file))}$tag | ${h.line} | `${h.kind}` | ${t.severityName(h.severity)} | " +
+                    "$masked |"
             }
             if (c.rows.size < c.sorted.size) {
                 out += ""
