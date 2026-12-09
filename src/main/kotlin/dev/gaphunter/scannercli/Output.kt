@@ -229,6 +229,23 @@ internal fun markdownText(plain: String): String {
 }
 
 /**
+ * Plain text as a Markdown code span that shows the same characters. Inside a code span Markdown reads nothing (no
+ * HTML, link, emphasis or mention), so the only way out is a run of backticks as long as the fence: the fence is one
+ * longer than the longest run in [plain]. A space goes inside each end when [plain] starts or ends with a backtick, or
+ * starts and ends with a space, since Markdown takes one space off each end in those cases. Not for a table cell,
+ * where `|` still splits columns. Empty text has no code span: it comes back empty.
+ */
+internal fun markdownCode(plain: String): String {
+    if (plain.isEmpty()) return ""
+    val longest = Regex("`+").findAll(plain).maxOfOrNull { it.value.length } ?: 0
+    val fence = "`".repeat(longest + 1)
+    val pad = plain.startsWith('`') || plain.endsWith('`') ||
+        (plain.length > 1 && plain.startsWith(' ') && plain.endsWith(' ') && plain.isNotBlank())
+    val space = if (pad) " " else ""
+    return fence + space + plain + space + fence
+}
+
+/**
  * Plain text as HTML text or a double- or single-quoted attribute value: `&`, `<`, `>`, `"` and `'` become
  * references. Control and direction characters are not handled here: text from a repository goes through
  * [consoleSafe] first.

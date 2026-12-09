@@ -174,9 +174,24 @@ internal object RemediationCatalog {
         }
     }
 
+    /** The provider whose page [Remediation.docsUrl] is (AWS, GitHub, Slack); null for a rule with no provider. */
+    fun provider(rule: String): String? = ENTRIES[rule]?.provider?.takeIf { it.isNotEmpty() }
+
+    /** The part of the "deleting it does not undo the leak" sentence that every step saying it shares. */
+    private const val NOT_UNDONE_CORE_EN = "does not undo the leak: it stays in Git history and in every copy already pushed or shared."
+    private const val NOT_UNDONE_CORE_ES = "no deshace la filtración: queda en el historial de Git y en cada copia que ya se subió o se compartió."
+    private const val NOT_UNDONE_EN = "Deleting it from the file $NOT_UNDONE_CORE_EN"
+    private const val NOT_UNDONE_ES = "Borrarla del archivo $NOT_UNDONE_CORE_ES"
+
+    /** Whether the first step of [rule] already says that deleting the value from the file does not undo the leak. */
+    fun firstStepCoversHistory(rule: String, lang: Lang): Boolean {
+        val first = of(rule, lang)?.steps?.firstOrNull() ?: return false
+        return first.contains(if (lang == Lang.EN) NOT_UNDONE_CORE_EN else NOT_UNDONE_CORE_ES)
+    }
+
     private fun english(e: Entry, title: String): Remediation {
         val p = e.provider
-        val notUndone = "Deleting it from the file does not undo the leak: it stays in Git history and in every copy already pushed or shared."
+        val notUndone = NOT_UNDONE_EN
         val keepOut = "Put the new value in an environment variable or a secret manager, not in the code, and keep files such as .env out of Git with .gitignore."
         return when (e.shape) {
             Shape.REVOCABLE -> Remediation(title, e.whatEn,
@@ -235,7 +250,7 @@ internal object RemediationCatalog {
 
     private fun spanish(e: Entry, title: String): Remediation {
         val p = e.provider
-        val notUndone = "Borrarla del archivo no deshace la filtración: queda en el historial de Git y en cada copia que ya se subió o se compartió."
+        val notUndone = NOT_UNDONE_ES
         val keepOut = "Guarda el valor nuevo en una variable de entorno o en un gestor de secretos, no en el código, y deja archivos como .env fuera de Git con .gitignore."
         return when (e.shape) {
             Shape.REVOCABLE -> Remediation(title, e.whatEs,
@@ -285,7 +300,7 @@ internal object RemediationCatalog {
             Shape.GENERIC -> Remediation(title, e.whatEs,
                 "Si es real, cualquiera que pueda leer este archivo puede usarlo.",
                 listOf(
-                    "Averigua a qué sistema pertenece (una base de datos, una API, un servicio) y cámbialo allí. Borrarlo del archivo no deshace la filtración: queda en el historial de Git y en cada copia que ya se subió o se compartió.",
+                    "Averigua a qué sistema pertenece (una base de datos, una API, un servicio) y cámbialo allí. Borrarlo del archivo $NOT_UNDONE_CORE_ES",
                     keepOut,
                     "Si es un valor de ejemplo o de prueba, haz que lo parezca (por ejemplo REPLACE_ME o \${API_KEY}), o agrega su ruta a .scannerignore.",
                 ), null)

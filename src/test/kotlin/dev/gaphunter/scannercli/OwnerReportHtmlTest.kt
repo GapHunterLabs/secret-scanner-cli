@@ -116,14 +116,32 @@ class OwnerReportHtmlTest {
         for ((threshold, failOn, expected) in cases) assertTrue(failOn, html(both, threshold, failOn).contains(expected))
         assertTrue(html(listOf(generic()), Severity.HIGH, "high").contains("<h1 class=\"status s-review\">1 possible secret to review</h1>"))
         assertTrue(html(listOf(generic()), Severity.HIGH, "high")
-            .contains("<p>None of them is at the level that fails this check (<code>high</code>); review them anyway.</p>"))
-        assertTrue(html(both, Severity.HIGH, "high").contains("<p>1 of them is at the level that fails this check (<code>high</code>).</p>"))
+            .contains("<p>It is below the failure threshold <code>high</code>; review it anyway.</p>"))
+        assertTrue(html(both, Severity.HIGH, "high").contains("<p>1 meets the failure threshold <code>high</code>.</p>"))
+        assertTrue(html(both, Severity.HIGH, "high").contains("<p>The scan of <code>my-repo</code> found 2 possible secrets in 2 files.</p>"))
+        assertTrue(html(listOf(aws()), Severity.HIGH, "high").contains("<p>It meets the failure threshold <code>high</code>.</p>"))
         assertTrue(html(both, null, "none").contains("<p>This check only reports: it does not fail on findings.</p>"))
 
         val clear = html(emptyList(), Severity.HIGH, "high")
         assertTrue(clear.contains("<h1 class=\"status s-clear\">No secrets found</h1>"))
-        assertTrue(clear.contains("<p>The scan of <code>my-repo</code> found no credentials in 12 file(s).</p>"))
-        for (absent in listOf("<table", "<h2>", "Git history", "<ul")) assertFalse(absent, clear.contains(absent))
+        assertTrue(clear.contains("<p>The scan of <code>my-repo</code> found no credentials in 12 files.</p>"))
+        for (absent in listOf("<table", "<h2>", "Git history", "<ul", "not-secret", "--explain", "(s)")) assertFalse(absent, clear.contains(absent))
+    }
+
+    @Test
+    fun theNotASecretLineTheExplainHintAndTheHistoryWarningMatchTheMarkdown() {
+        val page = html(listOf(aws(), generic()), Severity.HIGH, "high")
+        assertTrue(page, page.contains("<p class=\"not-secret\"><strong>Not a secret?</strong> If it is a test value or an example, " +
+            "replace it with an obvious placeholder (<code>REPLACE_ME</code>, <code>\${API_KEY}</code>) or add its path to " +
+            "<code>.scannerignore</code>.</p>"))
+        assertTrue(page.contains("<p>Every step for a rule, on your machine: <code>java -jar secret-scanner-cli-$VERSION.jar " +
+            "--explain AWS_ACCESS_KEY</code></p>"))
+        assertFalse(page.contains("If a value is real"))
+        assertEquals(page, 2, Regex("Git history").findAll(page).count())
+        val jwt = ScanHit("a.env", 1, 1, "JWT", "d", Severity.HIGH, secretLength = 20, secretHead = "abcdefgh", secretTail = "wxyz")
+        assertTrue(html(listOf(jwt), Severity.HIGH, "high").contains("<p>If a value is real"))
+        assertFalse(page.contains("**"))
+        parse(page)
     }
 
     @Test
@@ -176,9 +194,10 @@ class OwnerReportHtmlTest {
             Triple(listOf(generic()), Severity.HIGH, "high"), Triple(emptyList<ScanHit>(), null, "none"))) {
             val md = OwnerReport.render(hits, "my-repo", threshold, failOn, Lang.EN, View(stats = stats()))
             val page = html(hits, threshold, failOn)
-            val status = md.lines().first().substringAfter(" ").substringAfter(" ")
+            val head = md.lines().first { it.startsWith("## ") || it.startsWith("> ### ") }
+            val status = head.substringAfter("## ").substringAfter(" ")
             assertTrue(status, page.contains(">$status</h1>"))
-            assertEquals(md.lines().first().contains(red), page.contains("<h1 class=\"status s-action\">"))
+            assertEquals(head.contains(red), page.contains("<h1 class=\"status s-action\">"))
         }
     }
 
@@ -187,7 +206,8 @@ class OwnerReportHtmlTest {
         val es = html(listOf(aws(), generic()), Severity.HIGH, "high", Lang.ES)
         assertTrue(es.startsWith("<!DOCTYPE html>\n<html lang=\"es\">"))
         for (text in listOf("<h1 class=\"status s-action\">2 posibles secretos requieren acción</h1>",
-            "1 está en el nivel que hace fallar esta revisión (<code>high</code>).", "<h2>Qué hacer primero</h2>",
+            "1 alcanza el umbral de fallo <code>high</code>.", "<h2>Qué hacer primero</h2>",
+            "<strong>¿No es un secreto?</strong>", "en 2 archivos.</p>",
             "<th scope=\"col\">Archivo</th>", "<td class=\"sev-high\">Alta</td>", "queda en el historial de Git",
             "<p>Generado el 2026-12-08 14:03 UTC.</p>")) {
             assertTrue(text, es.contains(text))
