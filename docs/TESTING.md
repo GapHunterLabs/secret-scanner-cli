@@ -128,7 +128,7 @@ out-of-memory error, not a small slowdown.
   warning). On GitHub, the CI job runs the step without `pull-requests: write`,
   where it must end with a passing step and no comment.
 - **The shadow jar.** `./gradlew shadowJar` and then
-  `java -jar build/libs/secret-scanner-cli-0.5.0.jar <dir>` on a filled copy of
+  `java -jar build/libs/secret-scanner-cli-0.6.0.jar <dir>` on a filled copy of
   the demo fixture, in both formats.
 - **Build attestations.** The attest steps run only outside pull requests, so I
   check them on real runs. Before merging a change to them, I run "Native
