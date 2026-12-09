@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- **The README says what Code Scanning shows on a pull request.** When the SARIF report is uploaded from a pull
+  request, Code Scanning can add its own review comment on the changed line, and that comment and its notification
+  email quote the whole value. The action's comment and job summary stay masked. A new section gives the trigger and
+  the `upload-sarif: ${{ github.event_name != 'pull_request' }}` input that send results to Code Scanning from pushes
+  to the default branch only.
+
 ## 0.6.0
 
 ### Changed
