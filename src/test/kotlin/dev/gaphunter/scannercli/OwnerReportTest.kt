@@ -90,6 +90,46 @@ class OwnerReportTest {
     }
 
     @Test
+    fun aTableCellIsACodeSpanWithEachPipeEscaped() {
+        // Each expected value was rendered by GitHub's Markdown API in a three-column table: one cell, the same text.
+        assertEquals("`a\\|b`", markdownCodeCell("a|b"))
+        assertEquals("`a\\\\|b`", markdownCodeCell("a\\|b"))
+        assertEquals("`\\|`", markdownCodeCell("|"))
+        assertEquals("`` `\\|` ``", markdownCodeCell("`|`"))
+        assertEquals("`x\\`", markdownCodeCell("x\\"))
+        assertEquals("`@someone notes\\|x`", markdownCodeCell("@someone notes|x"))
+        assertEquals("`notes #1.txt`", markdownCodeCell("notes #1.txt"))
+        assertEquals("", markdownCodeCell(""))
+        assertEquals(markdownCode("a`b c"), markdownCodeCell("a`b c"))
+    }
+
+    @Test
+    fun aFileNameOrMaskedValueIsNeverAMentionOrAnIssueLink() {
+        // Backslash escapes do not stop GitHub: `\@name` still notifies, `\#1` still links. Only a code span does.
+        val names = listOf(
+            "@octocat notes.txt", "@octocat,notes.txt", "@octocat(x).env", "@my-org/my-team keys.env",
+            "notes #1.txt", "owner/repo#2.env", "GH-3.env", "a @octocat.txt",
+        )
+        val md = render(names.mapIndexed { i, n -> aws(file = n, line = i + 1) }, Severity.HIGH, "high")
+        val r = rows(md)
+        assertEquals(md, names.size, r.size)
+        var outside = md
+        for ((i, n) in names.withIndex()) {
+            val row = r.single { it.contains("` | ${i + 1} | `") }
+            assertEquals(row, "| `$n` | ${i + 1} | `AWS_ACCESS_KEY` | High | `AKIA...P8WZ` |", row)
+            outside = outside.replace("`$n`", "FILE")
+        }
+        outside = outside.replace("`AKIA...P8WZ`", "VALUE")
+        assertFalse(outside, outside.contains("@"))
+        assertFalse(outside, Regex("#[0-9]").containsMatchIn(outside))
+
+        val value = ScanHit("x.env", 1, 1, "AWS_ACCESS_KEY", "d", Severity.HIGH, secretLength = 20, secretHead = "@oct", secretTail = "#1|z")
+        val row = rows(render(listOf(value), Severity.HIGH, "high")).single()
+        assertEquals("| `x.env` | 1 | `AWS_ACCESS_KEY` | High | `@oct...#1\\|z` |", row)
+        assertEquals(row, 6, columns(row))
+    }
+
+    @Test
     fun theScannedPathIsCodeThatNothingInsideCanClose() {
         assertEquals("`.`", markdownCode("."))
         assertEquals("``a`b``", markdownCode("a`b"))
@@ -214,11 +254,11 @@ class OwnerReportTest {
         assertEquals(2, r.size)
         // Every column left-aligned: a right-aligned line number touched the rule next to it in a notification email.
         assertTrue(md.contains("| File | Line | Rule | Severity | Value (masked) |\n|---|---|---|---|---|\n"))
-        assertEquals("| tests/fixture.env (test or example) | 1 | `AWS_ACCESS_KEY` | High | AKIA...P8WZ |", r[0])
-        assertEquals("| config.yml | 4 | `GENERIC_HIGH_ENTROPY` | Medium | q7Lm...3Nb6 |", r[1])
+        assertEquals("| `tests/fixture.env` (test or example) | 1 | `AWS_ACCESS_KEY` | High | `AKIA...P8WZ` |", r[0])
+        assertEquals("| `config.yml` | 4 | `GENERIC_HIGH_ENTROPY` | Medium | `q7Lm...3Nb6` |", r[1])
         assertFalse(md.contains("AKIAQ7LM"))
         val short = ScanHit("s.env", 1, 1, "AWS_ACCESS_KEY", "d", Severity.HIGH, secretLength = 5, secretHead = "abcde", secretTail = "bcde")
-        assertTrue(render(listOf(short), Severity.HIGH, "high").contains("| ... |"))
+        assertTrue(render(listOf(short), Severity.HIGH, "high").contains("| `...` |"))
         val empty = ScanHit("e.env", 1, 1, "AWS_ACCESS_KEY", "d", Severity.HIGH)
         assertTrue(render(listOf(empty), Severity.HIGH, "high").contains("| (too short to show) |"))
     }
@@ -250,17 +290,28 @@ class OwnerReportTest {
         // The report's own link to the provider's page, also left out: the checks below look for any other.
         val ownLink = "[AWS guide](<${RemediationCatalog.of("AWS_ACCESS_KEY", Lang.EN)!!.docsUrl}>)"
         assertTrue(full, full.contains(ownLink))
-        val md = full.replace(path, "PATH").replace(ownLink, "LINK")
-        val r = rows(md)
-        assertEquals(md, 1, r.size)
-        assertEquals(r[0], 6, columns(r[0]))
+        // The file name and the masked value are code spans: whole, closed only by their own fence, every pipe escaped.
+        val fileCell = markdownCodeCell(consoleSafe(evil))
+        val valueCell = markdownCodeCell(consoleSafe(Mask.masked(hit)))
+        for (cell in listOf(fileCell, valueCell)) {
+            val fence = cell.takeWhile { it == '`' }
+            val inner = cell.removePrefix(fence).removeSuffix(fence)
+            assertTrue(cell, cell.endsWith(fence) && Regex("`+").findAll(inner).all { it.value.length < fence.length })
+            assertTrue(cell, Regex("""(?<!\\)\|""").findAll(cell).none())
+            assertFalse(cell, cell.contains(nl))
+        }
+        assertTrue(fileCell, fileCell.contains("<script>") && fileCell.contains("\\u000a"))
+        val r0 = rows(full.replace(path, "PATH")).single()
+        assertEquals(r0, "| $fileCell | 3 | `AWS_ACCESS_KEY` | High | $valueCell |", r0)
+        assertEquals(r0, 6, columns(r0))
+        // Outside those code spans, nothing a name or value brought in is read as HTML, a link, a column or a line.
+        val md = full.replace(path, "PATH").replace(ownLink, "LINK").replace(fileCell, "FILE").replace(valueCell, "VALUE")
+        assertEquals(md, 1, rows(md).size)
         for (raw in listOf("<script>", "$nl# Owned", "$nl| x |")) assertFalse(raw, md.contains(raw))
         assertFalse("a link survived", Regex("""(?<!\\)]\(""").containsMatchIn(md))
         // Every other `<` Markdown would read as HTML is escaped.
         val bare = Regex("""(?<!\\)<""").findAll(md).map { md.substring(it.range.first, minOf(md.length, it.range.first + 12)) }.toList()
         assertEquals(md, emptyList<String>(), bare)
-        assertTrue(r[0], r[0].contains("\\<script\\>") && r[0].contains("\\[l\\]"))
-        assertTrue(r[0], r[0].contains("\\\\u000a"))
         assertTrue(md.lines().none { it.startsWith("# ") })
     }
 

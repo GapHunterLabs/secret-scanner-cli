@@ -10,6 +10,15 @@
   the `upload-sarif: ${{ github.event_name != 'pull_request' }}` input that send results to Code Scanning from pushes
   to the default branch only.
 
+### Fixed
+
+- **A file name in the Markdown report no longer mentions anyone or links an issue.** In the findings table of the job
+  summary and the pull request comment, a file named `@someone notes.txt` became a GitHub mention of that user or
+  team, which notifies them when the comment is posted, and `notes #1.txt` became a link to issue or pull request 1.
+  Escaping with `\` does not stop GitHub there. The file name and the masked value are now code spans, where GitHub
+  reads no mention, reference, link or HTML, and every `|` in them is escaped so the table keeps its columns. They show
+  the same characters as before, in a monospace font.
+
 ## 0.6.0
 
 ### Changed
