@@ -66,8 +66,9 @@ secret ([Stop a secret before it is committed](#stop-a-secret-before-it-is-commi
 - [Stop a secret before it is committed](#stop-a-secret-before-it-is-committed), also [with the pre-commit framework](#with-the-pre-commit-framework)
 - [Stop a secret before a coding agent writes it](#stop-a-secret-before-a-coding-agent-writes-it), and [let a coding agent check its own changes (MCP)](#let-a-coding-agent-check-its-own-changes-mcp)
 - [Configuration and exclusions](#configuration-and-exclusions), and [reducing false positives](#reducing-false-positives-without-losing-coverage)
-- [GitHub Action](#github-action), [the job summary](#the-job-summary) and
-  [the pull request comment](#a-comment-on-the-pull-request)
+- [GitHub Action](#github-action), [the job summary](#the-job-summary),
+  [the pull request comment](#a-comment-on-the-pull-request) and
+  [what Code Scanning quotes on a pull request](#code-scanning-on-pull-requests-quotes-the-whole-line)
 - [Links that leave the scanned folder](#links-that-leave-the-scanned-folder)
 - [What this tool is not](#what-this-tool-is-not)
 - [Privacy](#privacy)
@@ -689,6 +690,37 @@ replace the `GapHunterLabs/secret-scanner-cli` step with this one:
     upload-sarif: 'false'
 ```
 
+### Code Scanning on pull requests quotes the whole line
+
+When the SARIF report is uploaded from a pull request, Code Scanning can add its
+own review comment on a finding in a changed line, signed
+`github-advanced-security[bot]`. GitHub writes that comment, not this action,
+and it quotes the diff line, so the whole value is in it and in the notification
+email GitHub sends about it. My reports mask the value; that quote does not. The line is already in the pull request's diff; the email
+puts one more copy of it in each inbox.
+
+To keep the masked report on pull requests and send results to Code Scanning
+from pushes to the default branch only, use this trigger and these inputs (the
+setup I tested):
+
+```yaml
+on:
+  push:
+    branches: [main]
+  pull_request:
+```
+
+```yaml
+- uses: GapHunterLabs/secret-scanner-cli@v0.6.0
+  with:
+    pr-comment: 'true'
+    upload-sarif: ${{ github.event_name != 'pull_request' }}
+```
+
+The pull request still fails the check, and the comment and the job summary
+still list the findings. It loses the Code Scanning alert and the note on the
+line; the push to `main` still uploads the report.
+
 ### The job summary
 
 Since 0.5.0.
@@ -734,7 +766,9 @@ What it does in the cases that usually go wrong:
   is a warning, never a failed step. The comment is written after a failed scan
   too.
 - On a public repository the comment is public, like the job summary: masked
-  values and file names only.
+  values and file names only. Code Scanning's own comment on the line is not
+  masked: see
+  [Code Scanning on pull requests quotes the whole line](#code-scanning-on-pull-requests-quotes-the-whole-line).
 - Each scan path gets its own comment, so two uses of the action with different
   paths do not overwrite each other. The action edits only a comment it wrote
   itself (`github-actions[bot]`).
