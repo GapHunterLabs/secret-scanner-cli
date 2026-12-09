@@ -23,7 +23,10 @@ internal object OwnerReport {
 
     private enum class Status { CLEAR, REVIEW, ACTION }
 
-    private class RuleGroup(val rule: String, val count: Int, val title: String, val firstStep: String?, val docsUrl: String?)
+    private class RuleGroup(
+        val rule: String, val count: Int, val title: String, val firstStep: String?, val docsUrl: String?,
+        val provider: String?, val inCatalog: Boolean, val coversHistory: Boolean,
+    )
 
     /** What both renderings show, worked out once so they cannot disagree. */
     private class Content(hits: List<ScanHit>, threshold: Severity?, lang: Lang, maxRows: Int?) {
@@ -39,10 +42,24 @@ internal object OwnerReport {
         val bySeverity = Severity.entries.reversed().map { s -> s to hits.count { it.severity == s } }.filter { it.second > 0 }
         val groups = sorted.groupBy { it.kind }.map { (rule, group) ->
             val r = RemediationCatalog.of(rule, lang)
-            RuleGroup(rule, group.size, r?.title ?: group.first().description, r?.steps?.firstOrNull(), r?.docsUrl)
+            RuleGroup(
+                rule, group.size, r?.title ?: group.first().description, r?.steps?.firstOrNull(), r?.docsUrl,
+                RemediationCatalog.provider(rule), r != null, RemediationCatalog.firstStepCoversHistory(rule, lang),
+            )
         }
         val rows = if (maxRows == null) sorted else sorted.take(maxRows)
+
+        /** The closing warning about Git history, left out when the first step of every rule already says it. */
+        val historyLine = total > 0 && groups.any { !it.coversHistory }
+
+        /** The rule `--explain` is suggested with: the first one listed that the catalog knows. */
+        val explainRule = groups.firstOrNull { it.inCatalog }?.rule
     }
+
+    /** Only the report's own catalog links, and only https ones without a character that ends a link destination. */
+    internal fun safeUrl(url: String?) = url?.takeIf { it.startsWith("https://") && it.none { c -> c.isWhitespace() || c in "<>\"'`" } }
+
+    private fun explainCommand(rule: String) = "java -jar secret-scanner-cli-$VERSION.jar --explain $rule"
 
     private fun text(lang: Lang) = if (lang == Lang.EN) OwnerText.EN else OwnerText.ES
 
@@ -54,8 +71,8 @@ internal object OwnerReport {
 
     private fun levelLine(t: OwnerText, c: Content, threshold: Severity?, level: String) = when {
         threshold == null -> t.reportOnly
-        c.blocking > 0 -> t.blockingCount(c.blocking, level)
-        else -> t.noneBlocking(level)
+        c.blocking > 0 -> t.blockingCount(c.blocking, c.total, level)
+        else -> t.noneBlocking(c.total, level)
     }
 
     fun render(
@@ -65,19 +82,18 @@ internal object OwnerReport {
         val c = Content(hits, threshold, lang, view.maxFindings ?: DEFAULT_MAX_ROWS)
         val out = mutableListOf<String>()
 
-        out += when (c.status) {
-            Status.CLEAR -> "## 🟢 ${statusLine(t, c)}"
-            Status.ACTION -> "## 🔴 ${statusLine(t, c)}"
-            Status.REVIEW -> "## 🟡 ${statusLine(t, c)}"
-        }
-        out += ""
-        val where = markdownText(consoleSafe(label))
+        // A GitHub alert box (red for action, yellow for review) holds the status and the sentence under it; where
+        // alerts are not drawn, such as a notification email, it reads as a quote with the same words.
+        val where = markdownCode(consoleSafe(label)).ifEmpty { markdownText(consoleSafe(label)) }
         if (hits.isEmpty()) {
+            out += "## 🟢 ${statusLine(t, c)}"
+            out += ""
             out += t.nothingFound(where, view.stats?.filesScanned)
         } else {
-            out += t.found(c.total, c.files, where)
-            out += ""
-            out += levelLine(t, c, threshold, "`$failOn`")
+            out += if (c.status == Status.ACTION) "> [!CAUTION]" else "> [!WARNING]"
+            out += "> ### ${if (c.status == Status.ACTION) "🔴" else "🟡"} ${statusLine(t, c)}"
+            out += ">"
+            out += "> ${t.found(c.total, c.files, where)} ${levelLine(t, c, threshold, "`$failOn`")}"
             out += ""
             for ((s, n) in c.bySeverity) out += "- **${t.severityName(s)}:** $n ${t.severityMeaning(s)}"
 
@@ -86,15 +102,17 @@ internal object OwnerReport {
             out += ""
             for ((i, g) in c.groups.withIndex()) {
                 val first = g.firstStep?.let { " ${markdownText(it)}" } ?: ""
-                val link = g.docsUrl?.let { " <$it>" } ?: ""
+                val link = safeUrl(g.docsUrl)?.let { " ${t.guideSentence("[${markdownText(t.guide(g.provider))}](<$it>)")}" } ?: ""
                 out += "${i + 1}. **${markdownText(g.title)}** (`${g.rule}`, ${t.places(g.count)}).$first$link"
             }
+            out += ""
+            out += t.notSecret({ "**$it**" }, { "`$it`" })
 
             out += ""
             out += "### ${t.findings}"
             out += ""
             out += "| ${t.file} | ${t.line} | ${t.rule} | ${t.severity} | ${t.value} |"
-            out += "|---|---:|---|---|---|"
+            out += "|---|---|---|---|---|"
             for (h in c.rows) {
                 val tag = if (h.testPath) " ${t.testTag}" else ""
                 val masked = Mask.masked(h).ifEmpty { t.hidden }
@@ -110,8 +128,12 @@ internal object OwnerReport {
         out += ""
         out += "---"
         out += ""
-        if (hits.isNotEmpty()) {
+        if (c.historyLine) {
             out += t.history
+            out += ""
+        }
+        c.explainRule?.let {
+            out += t.explainHint("`${explainCommand(it)}`")
             out += ""
         }
         out += t.footer(VERSION, view.stats)
@@ -172,12 +194,14 @@ internal object OwnerReport {
             out += "<ol>"
             for (g in c.groups) {
                 val first = g.firstStep?.let { " ${htmlText(it)}" } ?: ""
-                val link = g.docsUrl?.takeIf { it.startsWith("https://") }
+                // The address stays the link text: this page is also printed, and a printed link only has its text.
+                val link = safeUrl(g.docsUrl)
                     ?.let { " <a href=\"${htmlText(it)}\" rel=\"noopener noreferrer\">${htmlText(it)}</a>" } ?: ""
                 out += "<li><strong>${htmlText(g.title)}</strong> (<code>${htmlText(g.rule)}</code>, " +
                     "${htmlText(t.places(g.count))}).$first$link</li>"
             }
             out += "</ol>"
+            out += "<p class=\"not-secret\">${t.notSecret({ "<strong>${htmlText(it)}</strong>" }, { "<code>${htmlText(it)}</code>" })}</p>"
 
             out += "<h2>${htmlText(t.findings)}</h2>"
             out += "<table>"
@@ -200,7 +224,8 @@ internal object OwnerReport {
         }
 
         out += "<footer>"
-        if (hits.isNotEmpty()) out += "<p>${htmlText(t.history)}</p>"
+        if (c.historyLine) out += "<p>${htmlText(t.history)}</p>"
+        c.explainRule?.let { out += "<p>${t.explainHint("<code>${htmlText(explainCommand(it))}</code>")}</p>" }
         out += "<p>${htmlText(t.footer(VERSION, view.stats))}</p>"
         out += "<p>${htmlText(t.generated(GENERATED.format(now)))}</p>"
         out += "</footer>"
@@ -243,13 +268,27 @@ private class OwnerText(
     val nothingFound: (String, Int?) -> String,
     val found: (Int, Int, String) -> String,
     val reportOnly: String,
-    /** The level comes already formatted for the rendering: `` `high` `` in Markdown, `<code>high</code>` in HTML. */
-    val blockingCount: (Int, String) -> String,
-    val noneBlocking: (String) -> String,
+    /**
+     * How many findings are at the failure threshold, out of how many. The level comes already formatted for the
+     * rendering: `` `high` `` in Markdown, `<code>high</code>` in HTML.
+     */
+    val blockingCount: (Int, Int, String) -> String,
+    val noneBlocking: (Int, String) -> String,
     val severityName: (Severity) -> String,
     val severityMeaning: (Severity) -> String,
     val rotateFirst: String,
     val places: (Int) -> String,
+    /** The text of the link to the provider's page; null when the rule names no provider. */
+    val guide: (String?) -> String,
+    /** The sentence around that link, which comes already formatted for the rendering. */
+    val guideSentence: (String) -> String,
+    /**
+     * What to do when the value is not a secret. Holds no character HTML reads, so only the placeholders and the file
+     * name, formatted by the given function for the rendering, need escaping.
+     */
+    val notSecret: ((String) -> String, (String) -> String) -> String,
+    /** Where to read every step of a rule; the command comes already formatted for the rendering. */
+    val explainHint: (String) -> String,
     val findings: String,
     val file: String, val line: String, val rule: String, val severity: String, val value: String,
     val testTag: String,
@@ -262,17 +301,31 @@ private class OwnerText(
     companion object {
         private fun seconds(stats: ScanStats) = "%.2f".format(java.util.Locale.ROOT, stats.durationMs / 1000.0)
 
+        /** [n] and the singular or the plural, so a report never says "1 file(s)". */
+        private fun count(n: Int, one: String, many: String) = "$n ${if (n == 1) one else many}"
+
         val EN = OwnerText(
             clear = "No secrets found",
             action = { n -> if (n == 1) "1 possible secret needs action" else "$n possible secrets need action" },
             review = { n -> if (n == 1) "1 possible secret to review" else "$n possible secrets to review" },
             nothingFound = { where, files ->
-                "The scan of $where found no credentials" + (if (files != null) " in $files file(s)." else ".")
+                "The scan of $where found no credentials" + (if (files != null) " in ${count(files, "file", "files")}." else ".")
             },
-            found = { n, files, where -> "The scan of $where found $n possible secret(s) in $files file(s)." },
+            found = { n, files, where ->
+                "The scan of $where found ${count(n, "possible secret", "possible secrets")} in ${count(files, "file", "files")}."
+            },
             reportOnly = "This check only reports: it does not fail on findings.",
-            blockingCount = { n, level -> "$n of them ${if (n == 1) "is" else "are"} at the level that fails this check ($level)." },
-            noneBlocking = { level -> "None of them is at the level that fails this check ($level); review them anyway." },
+            blockingCount = { n, total, level ->
+                when {
+                    n == total && total == 1 -> "It meets the failure threshold $level."
+                    n == total -> "All of them meet the failure threshold $level."
+                    else -> "${count(n, "meets", "meet")} the failure threshold $level."
+                }
+            },
+            noneBlocking = { total, level ->
+                if (total == 1) "It is below the failure threshold $level; review it anyway."
+                else "All of them are below the failure threshold $level; review them anyway."
+            },
             severityName = { s -> if (s == Severity.HIGH) "High" else "Medium" },
             severityMeaning = { s ->
                 if (s == Severity.HIGH) "(the exact format of a known credential)"
@@ -280,6 +333,13 @@ private class OwnerText(
             },
             rotateFirst = "What to do first",
             places = { n -> if (n == 1) "1 place" else "$n places" },
+            guide = { p -> if (p == null) "the provider's guide" else "$p guide" },
+            guideSentence = { link -> "How to do it: $link." },
+            notSecret = { bold, code ->
+                "${bold("Not a secret?")} If it is a test value or an example, replace it with an obvious placeholder " +
+                    "(${code("REPLACE_ME")}, ${code("\${API_KEY}")}) or add its path to ${code(".scannerignore")}."
+            },
+            explainHint = { command -> "Every step for a rule, on your machine: $command" },
             findings = "Findings",
             file = "File", line = "Line", rule = "Rule", severity = "Severity", value = "Value (masked)",
             testTag = "(test or example)",
@@ -289,7 +349,7 @@ private class OwnerText(
                 "and in every copy already pushed. Revoke or rotate it first.",
             footer = { version, stats ->
                 "Values are masked: this report never holds a whole secret. secret-scanner-cli $version" +
-                    (if (stats != null) ", ${stats.filesScanned} file(s) in ${seconds(stats)} s." else ".")
+                    (if (stats != null) ", ${count(stats.filesScanned, "file", "files")} in ${seconds(stats)} s." else ".")
             },
             generated = { date -> "Generated on $date." },
         )
@@ -298,12 +358,23 @@ private class OwnerText(
             action = { n -> if (n == 1) "1 posible secreto requiere acción" else "$n posibles secretos requieren acción" },
             review = { n -> if (n == 1) "1 posible secreto para revisar" else "$n posibles secretos para revisar" },
             nothingFound = { where, files ->
-                "El escaneo de $where no encontró credenciales" + (if (files != null) " en $files archivo(s)." else ".")
+                "El escaneo de $where no encontró credenciales" + (if (files != null) " en ${count(files, "archivo", "archivos")}." else ".")
             },
-            found = { n, files, where -> "El escaneo de $where encontró $n posible(s) secreto(s) en $files archivo(s)." },
+            found = { n, files, where ->
+                "El escaneo de $where encontró ${count(n, "posible secreto", "posibles secretos")} en ${count(files, "archivo", "archivos")}."
+            },
             reportOnly = "Esta revisión solo informa: no falla por los hallazgos.",
-            blockingCount = { n, level -> "${if (n == 1) "1 está" else "$n están"} en el nivel que hace fallar esta revisión ($level)." },
-            noneBlocking = { level -> "Ninguno está en el nivel que hace fallar esta revisión ($level); revísalos igual." },
+            blockingCount = { n, total, level ->
+                when {
+                    n == total && total == 1 -> "Alcanza el umbral de fallo $level."
+                    n == total -> "Todos alcanzan el umbral de fallo $level."
+                    else -> "${count(n, "alcanza", "alcanzan")} el umbral de fallo $level."
+                }
+            },
+            noneBlocking = { total, level ->
+                if (total == 1) "Está por debajo del umbral de fallo $level; revísalo igual."
+                else "Todos están por debajo del umbral de fallo $level; revísalos igual."
+            },
             severityName = { s -> if (s == Severity.HIGH) "Alta" else "Media" },
             severityMeaning = { s ->
                 if (s == Severity.HIGH) "(el formato exacto de una credencial conocida)"
@@ -311,6 +382,13 @@ private class OwnerText(
             },
             rotateFirst = "Qué hacer primero",
             places = { n -> if (n == 1) "1 lugar" else "$n lugares" },
+            guide = { p -> if (p == null) "guía del proveedor" else "guía de $p" },
+            guideSentence = { link -> "Cómo hacerlo: $link." },
+            notSecret = { bold, code ->
+                "${bold("¿No es un secreto?")} Si es un valor de prueba o de ejemplo, cámbialo por un marcador evidente " +
+                    "(${code("REPLACE_ME")}, ${code("\${API_KEY}")}) o agrega su ruta a ${code(".scannerignore")}."
+            },
+            explainHint = { command -> "Todos los pasos de una regla, en tu equipo: $command" },
             findings = "Hallazgos",
             file = "Archivo", line = "Línea", rule = "Regla", severity = "Severidad", value = "Valor (enmascarado)",
             testTag = "(prueba o ejemplo)",
@@ -320,7 +398,7 @@ private class OwnerText(
                 "y en cada copia ya subida. Revócalo o rótalo primero.",
             footer = { version, stats ->
                 "Los valores van enmascarados: este informe nunca contiene un secreto completo. secret-scanner-cli $version" +
-                    (if (stats != null) ", ${stats.filesScanned} archivo(s) en ${seconds(stats)} s." else ".")
+                    (if (stats != null) ", ${count(stats.filesScanned, "archivo", "archivos")} en ${seconds(stats)} s." else ".")
             },
             generated = { date -> "Generado el $date." },
         )
